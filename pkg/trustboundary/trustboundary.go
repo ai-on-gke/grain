@@ -43,7 +43,7 @@ import (
 
 // Version names this build's list. Bump it on any change to Categories, so
 // a hold written under an older list is recognisable as one.
-const Version = "trust-boundary/v36"
+const Version = "trust-boundary/v37"
 
 // Category is one kind of trust-boundary path.
 type Category struct {
@@ -83,6 +83,13 @@ type Category struct {
 // first category a path matches is the one it is reported under, so the
 // narrower entries come first: securityhold.go before pkg/orchestrator/ as
 // a whole, and the ".grain/" suppressions before ".grain/".
+//
+// v37 adds pkg/github/ to credential-proxy beside pkg/gitproxy/ (finding 1
+// of the 2026-11-29 nightly security review, task 10729; ported from core's
+// trust-boundary/v52): pkg/github/ is the forge client -- it puts forge
+// tokens on the wire, mints them through the device flow (deviceflow.go)
+// and moves refs in publish.go -- so a change to it could leak or widen a
+// credential without triggering the security hold.
 //
 // v36 adds cmd/security-attacks/ to security-tests beside tests/security/
 // (task 4754, filed by the security review of task 3985, task 4689):
@@ -569,7 +576,7 @@ var Categories = []Category{
 		ID:          "credential-proxy",
 		Description: "proxies and relays that hold or forward credentials",
 		prefixes: []string{
-			"pkg/gitproxy/", "pkg/modelproxy/", "pkg/pkgcache/", "pkg/relay/", "pkg/tunnel/",
+			"pkg/gitproxy/", "pkg/github/", "pkg/modelproxy/", "pkg/pkgcache/", "pkg/relay/", "pkg/tunnel/",
 			"cmd/grain-relay/", "cmd/grain-connect/",
 			// grain-hub (and its pre-rename grain-registry shim and package path):
 			// the IAP front door, entry visibility and on-behalf-of delegation,
