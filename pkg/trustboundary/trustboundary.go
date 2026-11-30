@@ -43,7 +43,7 @@ import (
 
 // Version names this build's list. Bump it on any change to Categories, so
 // a hold written under an older list is recognisable as one.
-const Version = "trust-boundary/v36"
+const Version = "trust-boundary/v37"
 
 // Category is one kind of trust-boundary path.
 type Category struct {
@@ -79,10 +79,22 @@ type Category struct {
 	bases    []string
 }
 
+// Prefixes returns a copy of the category's directory prefixes.
+func (c Category) Prefixes() []string { return append([]string(nil), c.prefixes...) }
+
 // Categories is the list, in the order a reviewer is told about them. The
 // first category a path matches is the one it is reported under, so the
 // narrower entries come first: securityhold.go before pkg/orchestrator/ as
 // a whole, and the ".grain/" suppressions before ".grain/".
+//
+// v37 adds pkg/github/ to credential-proxy beside pkg/gitproxy/ (ported
+// from core's trust-boundary/v52, finding 1 of the 2026-11-29 nightly
+// security review): pkg/github/ is the forge client. RESTClient puts the
+// forge token on the wire and drops it on the logs redirect's cross-host
+// hop, deviceflow.go mints tokens, publish.go writes commits and moves refs
+// on the state repository, releasetags.go feeds releasepolicy, and draft.go
+// (in core; not yet in this mirror) carries out the human-draft-hold gate.
+// Unclassified, a change to any of them merged itself.
 //
 // v36 adds cmd/security-attacks/ to security-tests beside tests/security/
 // (task 4754, filed by the security review of task 3985, task 4689):
@@ -569,7 +581,10 @@ var Categories = []Category{
 		ID:          "credential-proxy",
 		Description: "proxies and relays that hold or forward credentials",
 		prefixes: []string{
-			"pkg/gitproxy/", "pkg/modelproxy/", "pkg/pkgcache/", "pkg/relay/", "pkg/tunnel/",
+			"pkg/gitproxy/",
+			// The forge client: sends, mints and spends forge tokens.
+			"pkg/github/",
+			"pkg/modelproxy/", "pkg/pkgcache/", "pkg/relay/", "pkg/tunnel/",
 			"cmd/grain-relay/", "cmd/grain-connect/",
 			// grain-hub (and its pre-rename grain-registry shim and package path):
 			// the IAP front door, entry visibility and on-behalf-of delegation,
