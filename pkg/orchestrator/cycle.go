@@ -3142,19 +3142,26 @@ func runOneWithFramework(ctx context.Context, deps Deps, d dispatch.Dispatch, pr
 			log.Printf("orchestrator: %v", err)
 		}
 	}
+	// RunDispatch closes this run's row before it returns, and what
+	// follows it is still this run's: marked from here, so the merge
+	// queue never reads the task as idle in between (finishing.go).
+	defer markRunFinishing(deps.Store, task.ID)()
 	result, runErr := RunDispatch(ctx, deps.Store, framework, cfg, *task, d, tools, sandboxRoot, granuleVM, placer, now, container)
 	if errors.Is(runErr, agent.ErrDetached) {
 		detached = true
 		return runErr
 	}
 
-	afterErr := afterAgentRun(ctx, deps, *task, d.RunID, result, runErr, preRunBranchSHA, preRunBranchSHA, now)
+	// What follows the run happens when the run finished, not when it was
+	// dispatched: now is the cycle's instant, as old as the attempt was
+	// long by the time RunDispatch returns. Handing it on backdated every
+	// task, comment and Observation.CompletedAt ProcessResult wrote to the
+	// attempt's start -- and a re-review's debounce (reviewDebounce), which
+	// is counted from the moment it is filed, had run out before it began.
+	finishNow := runFinishTime(cfg, now)
+	afterErr := afterAgentRun(ctx, deps, *task, d.RunID, result, runErr, preRunBranchSHA, preRunBranchSHA, finishNow)
 	cleanupCtx := context.WithoutCancel(ctx)
 	if afterErr == nil && runErr == nil && deps.Store != nil && (task.Interactive || taskKeepRunning(cleanupCtx, deps.Store, *task)) {
-		finishNow := now
-		if deps.Config.Now != nil {
-			finishNow = deps.Config.Now()
-		}
 		if ttl := sessionSandboxIdleTTL(cleanupCtx, deps); ttl > 0 && !taskPaused(cleanupCtx, deps.Store, task.ID) {
 			if st, serr := deps.Store.State(cleanupCtx, task.ID); serr == nil && st != "" &&
 				st != model.StateClosed && st != model.StateFailed &&
@@ -3168,6 +3175,18 @@ func runOneWithFramework(ctx context.Context, deps Deps, d dispatch.Dispatch, pr
 		}
 	}
 	return afterErr
+}
+
+// runFinishTime is the instant a run's agent came back, for everything
+// recorded after it: the configured clock read now, and never earlier than
+// dispatched -- the instant the run was dispatched at -- so a clock a test
+// left behind the cycle's cannot file a run's results before the run began.
+func runFinishTime(cfg Config, dispatched time.Time) time.Time {
+	finished := cfg.now()
+	if finished.Before(dispatched) {
+		return dispatched
+	}
+	return finished
 }
 
 // afterAgentRun is what follows a run whose row RunDispatch has finished:

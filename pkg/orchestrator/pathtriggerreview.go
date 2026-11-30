@@ -40,6 +40,12 @@ import (
 // head it read is a tag of its own, so judging the same head again files
 // nothing. Distinct templates are distinct reviews.
 //
+// That holds for two judgements made at once, too -- a run's finish path
+// and the merge queue both judge a head the moment it appears -- because
+// the read of what is open under the tag and the filing under it are one
+// step (coalescedFiling), inside one judgement of the task at a time
+// (pathTriggerJudging; finishing.go has the whole of it).
+//
 // # Reviews post findings
 //
 // A review comments: its findings go on the pull request
@@ -63,7 +69,9 @@ import (
 // triggers watch, or when the change's own files that moved number more
 // than incrementalReviewMaxFiles. A re-review is filed deferred for
 // reviewDebounce, so a burst of pushes supersedes it while it waits
-// (fileCoalesced) and only the head that stayed put is read.
+// (fileCoalesced) and only the head that stayed put is read. The wait is
+// counted from the moment the review is filed, which for a head a run
+// pushed is when that run finished (runFinishTime), not when it began.
 //
 // A kind whose last review finished clean, and whose triggers watch none of
 // the files the new commits touch, is not re-reviewed at all: its verdict
@@ -210,6 +218,10 @@ func filePullRequestReview(ctx context.Context, store *model.Store, client githu
 	now time.Time) (model.Task, error) {
 
 	tag := reviewKindTag(ref, kind)
+	// Held from the read of what is open under the tag to the filing
+	// under it: "this head has no review yet" is only worth acting on
+	// while nobody else can be filing one (finishing.go).
+	defer coalescedFiling.lock(store, tag)()
 	prev, err := store.OpenTaskWithTag(ctx, tag)
 	if err != nil {
 		return model.Task{}, err
@@ -238,7 +250,7 @@ func filePullRequestReview(ctx context.Context, store *model.Store, client githu
 		}
 	}
 
-	filed, err := fileCoalesced(ctx, store, tag, now, func(prev *model.Task, superseding bool) (model.Task, error) {
+	filed, err := fileCoalescedLocked(ctx, store, tag, now, func(prev *model.Task, superseding bool) (model.Task, error) {
 		since := ""
 		if rereview && known {
 			since = incrementalBase(ctx, store, prev, superseding, lastID, lastHead)
