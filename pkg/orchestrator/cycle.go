@@ -2494,6 +2494,9 @@ func runOne(ctx context.Context, deps Deps, d dispatch.Dispatch, prepared []mode
 }
 
 func runOneWithFramework(ctx context.Context, deps Deps, d dispatch.Dispatch, prepared []model.Materialized, preBuilt reservedFramework, now time.Time) (err error) {
+	// When this dispatch really began, for how long it has lasted by the
+	// time its agent comes back (runFinishTime).
+	began := time.Now()
 	// Everything between here and RunDispatch is this run's setup, and any
 	// of it can fail: a granule VM has to boot, a token has to be minted, a
 	// guest has to accept a git config. dispatch.Cycle has already made
@@ -3158,7 +3161,7 @@ func runOneWithFramework(ctx context.Context, deps Deps, d dispatch.Dispatch, pr
 	// task, comment and Observation.CompletedAt ProcessResult wrote to the
 	// attempt's start -- and a re-review's debounce (reviewDebounce), which
 	// is counted from the moment it is filed, had run out before it began.
-	finishNow := runFinishTime(cfg, now)
+	finishNow := runFinishTime(cfg, now, began)
 	afterErr := afterAgentRun(ctx, deps, *task, d.RunID, result, runErr, preRunBranchSHA, preRunBranchSHA, finishNow)
 	cleanupCtx := context.WithoutCancel(ctx)
 	if afterErr == nil && runErr == nil && deps.Store != nil && (task.Interactive || taskKeepRunning(cleanupCtx, deps.Store, *task)) {
@@ -3178,15 +3181,31 @@ func runOneWithFramework(ctx context.Context, deps Deps, d dispatch.Dispatch, pr
 }
 
 // runFinishTime is the instant a run's agent came back, for everything
-// recorded after it: the configured clock read now, and never earlier than
-// dispatched -- the instant the run was dispatched at -- so a clock a test
-// left behind the cycle's cannot file a run's results before the run began.
-func runFinishTime(cfg Config, dispatched time.Time) time.Time {
-	finished := cfg.now()
-	if finished.Before(dispatched) {
+// recorded after it. dispatched is the instant the run was dispatched at
+// -- the cycle's -- and began is the wall clock's reading when the
+// dispatch really started.
+//
+// It stays on the timeline dispatched is on, which is the only one the
+// rest of a cycle's records share. With Config.Now set that is the clock
+// to read -- a test stepping a fake clock sets it, and moves it while the
+// agent runs -- held to no earlier than dispatched, so a clock left behind
+// the cycle's cannot file a run's results before the run began. With none,
+// it is dispatched plus however long the dispatch really took: on a real
+// deployment that is the wall clock, less the moment the cycle spent
+// before it reached this dispatch, and under a test that steps RunCycle
+// through times of its own without a clock it is the cycle's time and a
+// few milliseconds, where the wall clock would be months off its timeline.
+func runFinishTime(cfg Config, dispatched, began time.Time) time.Time {
+	if cfg.Now != nil {
+		if finished := cfg.now(); finished.After(dispatched) {
+			return finished
+		}
 		return dispatched
 	}
-	return finished
+	if elapsed := time.Since(began); elapsed > 0 {
+		return dispatched.Add(elapsed)
+	}
+	return dispatched
 }
 
 // afterAgentRun is what follows a run whose row RunDispatch has finished:

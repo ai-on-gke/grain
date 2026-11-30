@@ -29,29 +29,6 @@ import (
 	"github.com/ai-on-gke/grain/pkg/orchestrator"
 )
 
-// cycleClock is Config.Now for a test that steps RunCycle through times of
-// its own: Set names the instant a cycle runs at, and everything a run
-// records when it finishes -- which is read from Config.Now, the wall
-// clock when a test sets none -- lands on that timeline too.
-type cycleClock struct {
-	mu sync.Mutex
-	at time.Time
-}
-
-func (c *cycleClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.at
-}
-
-// Set moves the clock to at and returns it, for the cycle to run at.
-func (c *cycleClock) Set(at time.Time) time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.at = at
-	return at
-}
-
 // overlappingClient holds the first caller to read a pull request until a
 // second has arrived to read it too (or a moment has passed, which is all
 // that happens once the two are serialized), so that two judgements of
