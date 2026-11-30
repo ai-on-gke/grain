@@ -361,6 +361,10 @@ func ResumeAdoptedRun(ctx context.Context, deps Deps, host AdoptHost, a AdoptedR
 			}
 		}
 	}
+	// recordRunEnd closes the run's row, and afterAgentRun below is still
+	// this run's: marked across both, as runOne does (finishing.go).
+	doneFinishing := markRunFinishing(store, task.ID)
+	defer doneFinishing()
 	finishErr := recordRunEnd(ctx, finishCtx, store, cfg, *task, runID, obs, result, end, waitCredit,
 		true, resumableSession, recordedEarly)
 	if transcriptPath != "" {
@@ -377,6 +381,7 @@ func ResumeAdoptedRun(ctx context.Context, deps Deps, host AdoptHost, a AdoptedR
 		afterErr = afterAgentRun(ctx, deps, *task, runID, result, end.runErr, preRunBranchSHA, "", cfg.now())
 		errs = append(errs, afterErr)
 	}
+	doneFinishing()
 	stopRecreating()
 	if task.Interactive && degradedRebuild() {
 		log.Printf("orchestrator: adopted run %s: releasing its sandbox %s rather than parking it warm: "+
