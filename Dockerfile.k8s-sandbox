@@ -67,8 +67,13 @@ FROM ${BASE_IMAGE} AS k8s-sandbox-base
 # dispatch, and an apt-get the run could make comes too late. The minimal
 # package carries every module the forwarder imports, which the build checks
 # below; it is about 5MB where python3 with its standard library is about 25MB.
+# The base image's own packages are upgraded first: a Debian point release
+# fixes their CVEs (libpam, zlib, zstd, ...) before Debian republishes the
+# image. The Granulefile does the same.
 RUN printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "3";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\n' > /etc/apt/apt.conf.d/99-grain-build \
-    && apt-get update && apt-get install -y --no-install-recommends \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
         bash ca-certificates curl findutils git tar \
         python3-minimal \
     && python3 -c 'import os, socket, sys, threading' \

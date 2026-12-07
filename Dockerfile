@@ -388,12 +388,17 @@ ENV GRAIN_IN_CONTAINER=1
 # `create_main_cluster = false` prevents postgresql-common's postinst
 # from initializing an unused 38MB cluster at /var/lib/postgresql/16/main
 # (embedded clusters run `initdb` against `<data-dir>/postgres`).
+#
+# A Debian point release fixes CVEs in packages the base image ships
+# (libpam, zlib, zstd, ...) before Debian republishes the image, so the
+# base image's own packages are upgraded first, as the Granulefile does.
 RUN set -eu; \
 	printf '%s\n' \
 		'path-exclude /usr/share/i18n/locales/*' \
 		'path-exclude /usr/share/i18n/charmaps/*' \
 		> /etc/dpkg/dpkg.cfg.d/grain-slim; \
 	apt-get update -o Acquire::Retries=3 \
+	&& DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Acquire::Retries=3 \
 	&& apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
 		bash \
 		ca-certificates \
