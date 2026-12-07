@@ -522,8 +522,9 @@ func PlanRunIn(req Request, workflows []Workflow, tree *Tree) (Plan, error) {
 					Event:          event,
 					WorkflowText:   job.Actions.WorkflowText,
 					ContainerCAEnv: job.Actions.ContainerCAEnv,
+					ContainerNode:  job.Actions.ContainerNode,
 				}
-				job.Steps[0].Run = actionsJobScript(job.Actions.WorkflowPath, job.ID, event, job.Actions.WorkflowText, job.Actions.ContainerCAEnv)
+				job.Steps[0].Run = actionsJobScript(job.Actions, job.ID)
 			}
 			pj := PlannedJob{
 				ID:           PlanID(w.Path, job.ID),

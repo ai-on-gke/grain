@@ -26,11 +26,11 @@ import (
 // container jobs were given any, byte for byte: it is what an Actions
 // job's cache key is computed over.
 func TestActScriptForContainerWithoutCAIsUnchanged(t *testing.T) {
-	if got, want := ActScriptForContainer(".github/workflows/ci.yml", "test", "push", "", nil), ActScript(".github/workflows/ci.yml", "test", "push"); got != want {
+	if got, want := ActScriptForContainer(".github/workflows/ci.yml", "test", "push", "", nil, false), ActScript(".github/workflows/ci.yml", "test", "push"); got != want {
 		t.Errorf("no caEnv, no text:\n%s\nwant:\n%s", got, want)
 	}
 	text := "name: CI\non: push\njobs: {}\n"
-	if got, want := ActScriptForContainer(".github/workflows/ci.yml", "test", "push", text, nil), ActScriptForText(".github/workflows/ci.yml", "test", "push", text); got != want {
+	if got, want := ActScriptForContainer(".github/workflows/ci.yml", "test", "push", text, nil, false), ActScriptForText(".github/workflows/ci.yml", "test", "push", text); got != want {
 		t.Errorf("no caEnv, with text:\n%s\nwant:\n%s", got, want)
 	}
 	if strings.Contains(ActScript(".github/workflows/ci.yml", "test", "push"), GrainCACertPath) {
@@ -39,7 +39,7 @@ func TestActScriptForContainerWithoutCAIsUnchanged(t *testing.T) {
 }
 
 func TestActScriptForContainerPassesOnlyKnownCAVariables(t *testing.T) {
-	got := ActScriptForContainer(".github/workflows/ci.yml", "test", "push", "", []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "LD_PRELOAD"})
+	got := ActScriptForContainer(".github/workflows/ci.yml", "test", "push", "", []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "LD_PRELOAD"}, false)
 	for _, want := range []string{
 		"if [ -r '" + GrainCACertPath + "' ]",
 		"docker volume create act-toolcache",
@@ -98,7 +98,7 @@ func TestActScriptForContainerCopiesTheGuestsTrustStore(t *testing.T) {
 			}
 		}
 
-		script := ActScriptForContainer(".github/workflows/ci.yml", "test", "push", "", ContainerCAEnv)
+		script := ActScriptForContainer(".github/workflows/ci.yml", "test", "push", "", ContainerCAEnv, false)
 		script = strings.NewReplacer(
 			"'"+GrainCACertPath+"'", "'"+guestCA+"'",
 			"'"+guestCABundle+"'", "'"+bundle+"'",

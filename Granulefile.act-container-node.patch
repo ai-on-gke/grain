@@ -1,0 +1,133 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Applied by the Granulefile to github.com/nektos/act at ACT_VERSION
+# (MIT-licensed upstream). Adds --container-node: a node, inside a job
+# container, that act runs JavaScript actions with when the image has no
+# node of its own on its PATH -- what GitHub's runner does by mounting its
+# own node into `container:` jobs. pkg/grit/actions/container_node.go
+# passes it. Regenerate against a new ACT_VERSION with `git diff` in a
+# patched checkout of act; everything above the first `diff --git` line is
+# ignored by `git apply`.
+
+diff --git a/cmd/input.go b/cmd/input.go
+index c3c42c3..af496f8 100644
+--- a/cmd/input.go
++++ b/cmd/input.go
+@@ -36,6 +36,7 @@ type Input struct {
+ 	containerDaemonSocket              string
+ 	containerOptions                   string
+ 	containerOptionsPolicy             string
++	containerNode                      string
+ 	noWorkflowRecurse                  bool
+ 	useGitIgnore                       bool
+ 	githubInstance                     string
+diff --git a/cmd/root.go b/cmd/root.go
+index 57dcc98..a9cd114 100644
+--- a/cmd/root.go
++++ b/cmd/root.go
+@@ -114,6 +114,7 @@ func createRootCommand(ctx context.Context, input *Input, version string) *cobra
+ 	rootCmd.PersistentFlags().StringVarP(&input.containerDaemonSocket, "container-daemon-socket", "", "", "URI to Docker Engine socket (e.g.: unix://~/.docker/run/docker.sock or - to disable bind mounting the socket)")
+ 	rootCmd.PersistentFlags().StringVarP(&input.containerOptions, "container-options", "", "", "Custom docker container options for the job container without an options property in the job definition")
+ 	rootCmd.PersistentFlags().StringVarP(&input.containerOptionsPolicy, "container-options-policy", "", runner.ContainerOptionsPolicyAuto, "Policy for container options and host path volumes set by workflows: auto restricts them when --container-daemon-socket is -, restrict always restricts them, allow permits them")
++	rootCmd.PersistentFlags().StringVarP(&input.containerNode, "container-node", "", "", "Path, inside every job container, of a node executable to run JavaScript actions with when the image has no node of its own on its PATH (e.g. one in the act-toolcache volume mounted at /opt/hostedtoolcache). The image's PATH is left alone, so run steps never see it.")
+ 	rootCmd.PersistentFlags().StringVarP(&input.githubInstance, "github-instance", "", "github.com", "GitHub instance to use. Only use this when using GitHub Enterprise Server.")
+ 	rootCmd.PersistentFlags().StringVarP(&input.artifactServerPath, "artifact-server-path", "", "", "Defines the path where the artifact server stores uploads and retrieves downloads from. If not specified the artifact server will not start.")
+ 	rootCmd.PersistentFlags().StringVarP(&input.artifactServerAddr, "artifact-server-addr", "", "127.0.0.1", "Address the artifact server binds to. When omitted, Linux host-network jobs use 127.0.0.1 and every other container network uses the outbound address.")
+@@ -632,6 +633,7 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
+ 			ContainerDaemonSocket:              input.containerDaemonSocket,
+ 			ContainerOptions:                   input.containerOptions,
+ 			ContainerOptionsPolicy:             input.containerOptionsPolicy,
++			ContainerNode:                      input.containerNode,
+ 			UseGitIgnore:                       input.useGitIgnore,
+ 			GitHubInstance:                     input.githubInstance,
+ 			ContainerCapAdd:                    input.containerCapAdd,
+diff --git a/pkg/runner/run_context.go b/pkg/runner/run_context.go
+index b399796..cb9c30d 100644
+--- a/pkg/runner/run_context.go
++++ b/pkg/runner/run_context.go
+@@ -489,12 +489,26 @@ func (rc *RunContext) GetNodeToolFullPath(ctx context.Context) string {
+ 		if err == nil && !strings.ContainsAny(rawStr, "\r\n") {
+ 			rc.nodeToolFullPath = rawStr
+ 		} else {
+-			rc.nodeToolFullPath = "node"
++			rc.nodeToolFullPath = rc.fallbackNodeTool()
+ 		}
+ 	}
+ 	return rc.nodeToolFullPath
+ }
+ 
++// fallbackNodeTool is the node JavaScript actions run with when the job
++// container's image has none on its PATH: Config.ContainerNode in a job
++// container, the way GitHub's runner mounts its own node into container
++// jobs, and otherwise plain "node". Only JavaScript actions are given it;
++// the image's PATH, and so what a run step calls node, is left alone.
++func (rc *RunContext) fallbackNodeTool() string {
++	if rc.Config != nil && rc.Config.ContainerNode != "" {
++		if _, onHost := rc.JobContainer.(*container.HostEnvironment); !onHost {
++			return rc.Config.ContainerNode
++		}
++	}
++	return "node"
++}
++
+ func (rc *RunContext) ApplyExtraPath(ctx context.Context, env *map[string]string) {
+ 	if len(rc.ExtraPath) > 0 {
+ 		path := rc.JobContainer.GetPathVariableName()
+diff --git a/pkg/runner/run_context_node_test.go b/pkg/runner/run_context_node_test.go
+new file mode 100644
+index 0000000..ff31608
+--- /dev/null
++++ b/pkg/runner/run_context_node_test.go
+@@ -0,0 +1,28 @@
++package runner
++
++import (
++	"testing"
++
++	"github.com/nektos/act/pkg/container"
++)
++
++func TestFallbackNodeTool(t *testing.T) {
++	inContainer := container.NewContainer(&container.NewContainerInput{Image: "debian:bookworm-slim"})
++	for _, tc := range []struct {
++		name string
++		job  container.ExecutionsEnvironment
++		node string
++		want string
++	}{
++		{"no flag", inContainer, "", "node"},
++		{"job container", inContainer, "/opt/hostedtoolcache/node/bin/node", "/opt/hostedtoolcache/node/bin/node"},
++		{"host", &container.HostEnvironment{}, "/opt/hostedtoolcache/node/bin/node", "node"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			rc := &RunContext{Config: &Config{ContainerNode: tc.node}, JobContainer: tc.job}
++			if got := rc.fallbackNodeTool(); got != tc.want {
++				t.Errorf("fallbackNodeTool() = %q, want %q", got, tc.want)
++			}
++		})
++	}
++}
+diff --git a/pkg/runner/runner.go b/pkg/runner/runner.go
+index 51af4a6..86eac00 100644
+--- a/pkg/runner/runner.go
++++ b/pkg/runner/runner.go
+@@ -48,6 +48,7 @@ type Config struct {
+ 	ContainerDaemonSocket              string                       // Path to Docker daemon socket
+ 	ContainerOptions                   string                       // Options for the job container
+ 	ContainerOptionsPolicy             string                       // auto, restrict, or allow; see restrictWorkflowContainerOptions
++	ContainerNode                      string                       // node to run JavaScript actions with in a job container whose image has none on its PATH
+ 	UseGitIgnore                       bool                         // controls if paths in .gitignore should not be copied into container, default true
+ 	GitHubInstance                     string                       // GitHub instance to use, default "github.com"
+ 	ContainerCapAdd                    []string                     // list of kernel capabilities to add to the containers

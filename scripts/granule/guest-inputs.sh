@@ -70,6 +70,7 @@ case "${1:-guest}" in
     printf '%s\n' \
       Granulefile.guest-base \
       Granulefile \
+      Granulefile.act-container-node.patch \
       scripts/granule/build-granule-image.sh \
       third_party/granule \
       cmd/grain-connect/main.go \

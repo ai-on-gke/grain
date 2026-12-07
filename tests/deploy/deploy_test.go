@@ -3008,7 +3008,11 @@ func TestBothGuestImagesPinTheirToolchainsForBothArchitectures(t *testing.T) {
 		}
 		for _, want := range []string{
 			`go install -trimpath "sigs.k8s.io/kind@${KIND_VERSION}"`,
-			`go install -trimpath "github.com/nektos/act@${ACT_VERSION}"`,
+			// act is its release plus grain's one patch: fetched through
+			// the checksum database like the rest, then patched and built.
+			`go mod download -json "github.com/nektos/act@${ACT_VERSION}"`,
+			`git -C /tmp/act apply /tmp/act-container-node.patch`,
+			`go build -trimpath -ldflags "-X main.version=${ACT_VERSION#v}" -o /out/act .`,
 			`go install -trimpath "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_VERSION}"`,
 		} {
 			if !strings.Contains(code, want) {
