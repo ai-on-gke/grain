@@ -2494,6 +2494,9 @@ func runOne(ctx context.Context, deps Deps, d dispatch.Dispatch, prepared []mode
 }
 
 func runOneWithFramework(ctx context.Context, deps Deps, d dispatch.Dispatch, prepared []model.Materialized, preBuilt reservedFramework, now time.Time) (err error) {
+	// When this dispatch really began, for how long it has lasted by the
+	// time its agent comes back (runFinishTime).
+	began := time.Now()
 	// Everything between here and RunDispatch is this run's setup, and any
 	// of it can fail: a granule VM has to boot, a token has to be minted, a
 	// guest has to accept a git config. dispatch.Cycle has already made
@@ -3142,19 +3145,26 @@ func runOneWithFramework(ctx context.Context, deps Deps, d dispatch.Dispatch, pr
 			log.Printf("orchestrator: %v", err)
 		}
 	}
+	// RunDispatch closes this run's row before it returns, and what
+	// follows it is still this run's: marked from here, so the merge
+	// queue never reads the task as idle in between (finishing.go).
+	defer markRunFinishing(deps.Store, task.ID)()
 	result, runErr := RunDispatch(ctx, deps.Store, framework, cfg, *task, d, tools, sandboxRoot, granuleVM, placer, now, container)
 	if errors.Is(runErr, agent.ErrDetached) {
 		detached = true
 		return runErr
 	}
 
-	afterErr := afterAgentRun(ctx, deps, *task, d.RunID, result, runErr, preRunBranchSHA, preRunBranchSHA, now)
+	// What follows the run happens when the run finished, not when it was
+	// dispatched: now is the cycle's instant, as old as the attempt was
+	// long by the time RunDispatch returns. Handing it on backdated every
+	// task, comment and Observation.CompletedAt ProcessResult wrote to the
+	// attempt's start -- and a re-review's debounce (reviewDebounce), which
+	// is counted from the moment it is filed, had run out before it began.
+	finishNow := runFinishTime(cfg, now, began)
+	afterErr := afterAgentRun(ctx, deps, *task, d.RunID, result, runErr, preRunBranchSHA, preRunBranchSHA, finishNow)
 	cleanupCtx := context.WithoutCancel(ctx)
 	if afterErr == nil && runErr == nil && deps.Store != nil && (task.Interactive || taskKeepRunning(cleanupCtx, deps.Store, *task)) {
-		finishNow := now
-		if deps.Config.Now != nil {
-			finishNow = deps.Config.Now()
-		}
 		if ttl := sessionSandboxIdleTTL(cleanupCtx, deps); ttl > 0 && !taskPaused(cleanupCtx, deps.Store, task.ID) {
 			if st, serr := deps.Store.State(cleanupCtx, task.ID); serr == nil && st != "" &&
 				st != model.StateClosed && st != model.StateFailed &&
@@ -3168,6 +3178,34 @@ func runOneWithFramework(ctx context.Context, deps Deps, d dispatch.Dispatch, pr
 		}
 	}
 	return afterErr
+}
+
+// runFinishTime is the instant a run's agent came back, for everything
+// recorded after it. dispatched is the instant the run was dispatched at
+// -- the cycle's -- and began is the wall clock's reading when the
+// dispatch really started.
+//
+// It stays on the timeline dispatched is on, which is the only one the
+// rest of a cycle's records share. With Config.Now set that is the clock
+// to read -- a test stepping a fake clock sets it, and moves it while the
+// agent runs -- held to no earlier than dispatched, so a clock left behind
+// the cycle's cannot file a run's results before the run began. With none,
+// it is dispatched plus however long the dispatch really took: on a real
+// deployment that is the wall clock, less the moment the cycle spent
+// before it reached this dispatch, and under a test that steps RunCycle
+// through times of its own without a clock it is the cycle's time and a
+// few milliseconds, where the wall clock would be months off its timeline.
+func runFinishTime(cfg Config, dispatched, began time.Time) time.Time {
+	if cfg.Now != nil {
+		if finished := cfg.now(); finished.After(dispatched) {
+			return finished
+		}
+		return dispatched
+	}
+	if elapsed := time.Since(began); elapsed > 0 {
+		return dispatched.Add(elapsed)
+	}
+	return dispatched
 }
 
 // afterAgentRun is what follows a run whose row RunDispatch has finished:
