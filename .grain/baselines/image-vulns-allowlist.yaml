@@ -58,14 +58,6 @@ entries:
     expires: "2026-12-31"
     followup: "bump KUBECTL_VERSION to the next 1.37 patch"
     ids: [CVE-2026-56851]
-  - image: grain
-    package: stdlib
-    target: usr/local/bin/kubectl
-    reason: kubectl v1.37.2, the newest stable release, is built with go1.26.10; take the next kubectl patch
-    owner: release-train
-    expires: "2026-12-31"
-    followup: "bump KUBECTL_VERSION to the next 1.37 patch"
-    ids: [CVE-2026-97054]
   #
   # The guest's packed root filesystem, scanned as sandbox-rootfs since
   # scripts/scan-images.sh learned to read a pack's disk (2026-11-10). Its
@@ -86,16 +78,22 @@ entries:
     expires: "2026-12-31"
     followup: "bump Granulefile PIP_VERSION once pip vendors a fixed setuptools"
     ids: [CVE-2025-47273]
+  # tar as npm bundles it (Granulefile NPM_VERSION). Every fix is in tar
+  # 8.0.x (one also in 7.5.24), and no npm release bundles either: npm
+  # 11.21.3 and 12.2.3, the newest of each line, both still ship tar
+  # 7.5.22 (checked 2026-12-07). tar 8 is a new major with restructured
+  # exports, so it is not swapped in under npm by hand.
+  - image: sandbox-rootfs
+    package: tar
+    target: Node.js
+    reason: npm 11.21.3 / 12.2.3, the newest releases, still bundle tar 7.5.22; take the npm release that moves to tar >= 8.0.2
+    owner: release-train
+    expires: "2026-12-31"
+    followup: "bump Granulefile NPM_VERSION once npm bundles tar >= 8.0.2"
+    ids: [CVE-2026-140229, CVE-2026-140230, CVE-2026-140231, CVE-2026-140234, CVE-2026-140235, CVE-2026-140236, CVE-2026-140238, CVE-2026-140239, CVE-2026-140240, CVE-2026-140241, CVE-2026-140242, CVE-2026-140244, CVE-2026-140245, CVE-2026-140246, CVE-2026-140247, CVE-2026-140248, CVE-2026-140249, CVE-2026-140250, CVE-2026-140251, CVE-2026-140252]
   # The docker-ce, google-cloud-cli and HashiCorp apt repositories' newest
   # builds. The guest installs whatever those repositories carry when it is
   # built, so these clear once upstream ships a release built against the fix.
-  - image: sandbox-rootfs
-    package: stdlib
-    target: usr/bin/terraform
-    reason: terraform 1.17.2-1, the newest HashiCorp apt package, is built with go1.26.10; clears when upstream releases
-    owner: release-train
-    expires: "2026-12-31"
-    ids: [CVE-2026-97054]
   - image: sandbox-rootfs
     package: stdlib
     target: usr/lib/google-cloud-sdk/bin/gcloud-crc32c
@@ -110,13 +108,6 @@ entries:
     owner: release-train
     expires: "2026-12-31"
     ids: [CVE-2026-78661]
-  - image: sandbox-rootfs
-    package: stdlib
-    target: usr/lib/google-cloud-sdk/bin/gke-gcloud-auth-plugin
-    reason: vendored by the newest docker-ce / google-cloud-cli apt packages (built with go1.27.3); clears when upstream releases
-    owner: release-train
-    expires: "2026-12-31"
-    ids: [CVE-2026-97054]
   - image: sandbox-rootfs
     package: github.com/moby/go-archive
     target: usr/libexec/docker/cli-plugins/docker-buildx

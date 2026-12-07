@@ -68,7 +68,10 @@ func TestAContainerJobIsGivenTheGuestsCA(t *testing.T) {
 			if !reflect.DeepEqual(job.Actions.ContainerCAEnv, actions.ContainerCAEnv) {
 				t.Errorf("build ContainerCAEnv = %v, want %v", job.Actions.ContainerCAEnv, actions.ContainerCAEnv)
 			}
-			for _, want := range []string{"act 'push'", "--env 'SSL_CERT_FILE=" + actions.ContainerCADir + "/ca-certificates.crt'"} {
+			if !job.Actions.ContainerNode {
+				t.Errorf("build is not given a node for its JavaScript actions")
+			}
+			for _, want := range []string{"act 'push'", "--env 'SSL_CERT_FILE=" + actions.ContainerCADir + "/ca-certificates.crt'", "--container-node '" + actions.ContainerNodePath + "'"} {
 				if !strings.Contains(script, want) {
 					t.Errorf("build script missing %q:\n%s", want, script)
 				}
@@ -81,7 +84,7 @@ func TestAContainerJobIsGivenTheGuestsCA(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(string(encoded), "ContainerCAEnv") {
+			if strings.Contains(string(encoded), "ContainerCAEnv") || strings.Contains(string(encoded), "ContainerNode") {
 				t.Errorf("a job with no container fingerprints a key it does not use: %s", encoded)
 			}
 		}
@@ -122,9 +125,12 @@ jobs:
 			if want := []string{"NODE_EXTRA_CA_CERTS"}; !reflect.DeepEqual(job.Actions.ContainerCAEnv, want) {
 				t.Errorf("build ContainerCAEnv = %v, want %v", job.Actions.ContainerCAEnv, want)
 			}
+			if !job.Actions.ContainerNode {
+				t.Errorf("build is not given a node for its JavaScript actions")
+			}
 		case "none":
-			if job.Actions.ContainerCAEnv != nil {
-				t.Errorf("a null container was given %v", job.Actions.ContainerCAEnv)
+			if job.Actions.ContainerCAEnv != nil || job.Actions.ContainerNode {
+				t.Errorf("a null container was given %v, node %v", job.Actions.ContainerCAEnv, job.Actions.ContainerNode)
 			}
 		}
 	}

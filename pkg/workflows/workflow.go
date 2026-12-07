@@ -329,6 +329,12 @@ type ActionsJob struct {
 	// (actions_container.go). Empty for every other job, and omitempty
 	// for the reason WorkflowText is.
 	ContainerCAEnv []string `json:",omitempty"`
+	// ContainerNode is true for a job that runs in a `container:` of its
+	// own: its JavaScript actions are given the guest's node where the
+	// image has none (actions_container.go, and pkg/grit/actions'
+	// container_node.go). False for every other job, and omitempty for
+	// the reason WorkflowText is.
+	ContainerNode bool `json:",omitempty"`
 }
 
 // DisplayName is what a reader should be shown for this job: its own
@@ -784,9 +790,10 @@ func parseGrain(filePath string, data []byte) (Workflow, error) {
 // nothing, in which case act reads the workflow out of the checkout and
 // this is the script it has always been; otherwise the pruned copy is
 // written into the sandbox first and act is pointed at that
-// (actions_needs.go). caEnv is ActionsJob.ContainerCAEnv.
-func actionsJobScript(workflowPath, jobID string, actionsEvent Event, workflowText string, caEnv []string) string {
-	return actions.ActScriptForContainer(workflowPath, jobID, string(actionsEvent), workflowText, caEnv)
+// (actions_needs.go). ContainerCAEnv and ContainerNode prepare a job
+// with a `container:` of its own (actions_container.go).
+func actionsJobScript(a *ActionsJob, jobID string) string {
+	return actions.ActScriptForContainer(a.WorkflowPath, jobID, string(a.Event), a.WorkflowText, a.ContainerCAEnv, a.ContainerNode)
 }
 
 // validateNeeds checks every `needs` names a job of this same workflow,

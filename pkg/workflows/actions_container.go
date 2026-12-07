@@ -30,11 +30,11 @@ import (
 // was. A variable the workflow sets itself, in its own `env:`, the job's,
 // the container's or any step's, is the author's and is left off.
 func containerCAEnv(doc *yaml.Node, id string) []string {
-	job := mappingValue(mappingValue(doc, "jobs"), id)
-	container := mappingValue(job, "container")
-	if container == nil || container.Tag == "!!null" {
+	if !hasContainer(doc, id) {
 		return nil
 	}
+	job := mappingValue(mappingValue(doc, "jobs"), id)
+	container := mappingValue(job, "container")
 	set := map[string]bool{}
 	addKeys := func(env *yaml.Node) {
 		if env == nil || env.Kind != yaml.MappingNode {
@@ -59,4 +59,14 @@ func containerCAEnv(doc *yaml.Node, id string) []string {
 		}
 	}
 	return names
+}
+
+// hasContainer says whether job id of an Actions workflow declares a
+// `container:` of its own: ActionsJob.ContainerNode, which has the job's
+// JavaScript actions given the guest's node where the image has none
+// (pkg/grit/actions' container_node.go). Unlike containerCAEnv it does
+// not depend on what the workflow sets in `env:`.
+func hasContainer(doc *yaml.Node, id string) bool {
+	container := mappingValue(mappingValue(mappingValue(doc, "jobs"), id), "container")
+	return container != nil && container.Tag != "!!null"
 }

@@ -70,10 +70,10 @@ const CacheURLFile = "/etc/grain/actions-cache-url"
 // off, or `grit` on somebody's laptop -- act keeps its own server and
 // the job behaves exactly as it did before this existed.
 func ActScript(workflow, job, event string) string {
-	return actScript(workflow, job, event, nil)
+	return actScript(workflow, job, event, nil, false)
 }
 
-func actScript(workflow, job, event string, caEnv []string) string {
+func actScript(workflow, job, event string, caEnv []string, node bool) string {
 	if event == "" {
 		event = `"$GRAIN_CI_EVENT"`
 	} else {
@@ -91,6 +91,7 @@ func actScript(workflow, job, event string, caEnv []string) string {
 		"  set -- \"$@\" --no-cache-server --env \"ACTIONS_CACHE_URL=$grain_actions_cache\"\n" +
 		"fi\n" +
 		containerCAScript(caEnv) +
+		nodeScript(node) +
 		"exec \"$@\"\n"
 }
 
@@ -114,18 +115,20 @@ const WorkflowDir = "/tmp/grain-ci-workflow"
 // base64 rather than the text itself, so that no line of somebody's
 // workflow can end the heredoc or be read as shell.
 func ActScriptForText(workflow, job, event, text string) string {
-	return ActScriptForContainer(workflow, job, event, text, nil)
+	return ActScriptForContainer(workflow, job, event, text, nil, false)
 }
 
 // ActScriptForContainer is ActScriptForText for a job that may run in a
 // `container:` of its own: caEnv names the CA variables (ContainerCAEnv)
-// the job's steps are pointed at this guest's trust store with, and text
-// may be empty, in which case act reads workflow out of the checkout as
-// ActScript has it do. With no caEnv it is exactly ActScript or
-// ActScriptForText, byte for byte.
-func ActScriptForContainer(workflow, job, event, text string, caEnv []string) string {
+// the job's steps are pointed at this guest's trust store with, node says
+// the job's JavaScript actions are to be given the guest's node where the
+// image has none (container_node.go), and text may be empty, in which
+// case act reads workflow out of the checkout as ActScript has it do.
+// With no caEnv and no node it is exactly ActScript or ActScriptForText,
+// byte for byte.
+func ActScriptForContainer(workflow, job, event, text string, caEnv []string, node bool) string {
 	if text == "" {
-		return actScript(workflow, job, event, caEnv)
+		return actScript(workflow, job, event, caEnv, node)
 	}
 	dst := path.Join(WorkflowDir, path.Base(workflow))
 	return "set -euo pipefail\n" +
@@ -133,7 +136,14 @@ func ActScriptForContainer(workflow, job, event, text string, caEnv []string) st
 		"base64 -d > " + shellWord(dst) + " <<'GRAIN_CI_WORKFLOW'\n" +
 		base64Lines(text) +
 		"GRAIN_CI_WORKFLOW\n" +
-		actScript(dst, job, event, caEnv)
+		actScript(dst, job, event, caEnv, node)
+}
+
+func nodeScript(node bool) string {
+	if !node {
+		return ""
+	}
+	return containerNodeScript()
 }
 
 // base64Lines is the encoding wrapped at a width a log and an editor can

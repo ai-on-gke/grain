@@ -57,14 +57,31 @@ RUN cd /src && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/grain .
 # rebuild picks up every Go patch release this file takes.
 # `go install module@version` checks each module it fetches against the
 # checksum database (sum.golang.org), which is the guarantee the release
-# archives' sha256 pins used to give.
+# archives' sha256 pins used to give; `go mod download` checks act's the
+# same way.
+#
+# act is built with one patch on top of its release,
+# Granulefile.act-container-node.patch: a --container-node flag naming
+# a node to run JavaScript actions with in a `container:` job whose image
+# has none on its PATH, as GitHub's runner mounts its own node into those
+# jobs (pkg/grit/actions/container_node.go passes it). Upstream act falls
+# back to the image's `node`, so actions/checkout or upload-artifact in a
+# debian:bookworm-slim container fail with exit 127. The patch is named
+# Granulefile.* so the guest-cache globs that already key the guest on
+# Granulefile* cover it.
 FROM ${GO_IMAGE}:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS guest_tools_builder
 ARG KIND_VERSION
 ARG ACT_VERSION
 ARG ACTIONLINT_VERSION
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOBIN=/out
+COPY Granulefile.act-container-node.patch /tmp/act-container-node.patch
 RUN go install -trimpath "sigs.k8s.io/kind@${KIND_VERSION}" \
-    && go install -trimpath "github.com/nektos/act@${ACT_VERSION}" \
+    && act_mod="$(go mod download -json "github.com/nektos/act@${ACT_VERSION}" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)",$/\1/p')" \
+    && test -n "$act_mod" \
+    && cp -R "$act_mod" /tmp/act && chmod -R u+w /tmp/act \
+    && git -C /tmp/act apply /tmp/act-container-node.patch \
+    && (cd /tmp/act && go build -trimpath -ldflags "-X main.version=${ACT_VERSION#v}" -o /out/act .) \
+    && rm -rf /tmp/act \
     && go install -trimpath "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_VERSION}" \
     && /out/kind version \
     && /out/act --version \
