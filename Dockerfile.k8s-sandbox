@@ -29,19 +29,19 @@
 # Dockerfile gives above its own ARGs: a tag is a name its registry can
 # repoint, and the digest is what is fetched. This is the same value as
 # that file's RUNTIME_IMAGE -- bump both together.
-ARG BASE_IMAGE=debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+ARG BASE_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # The Go image the sandbox's own grain is built with: the main Dockerfile's
 # GO_VERSION and GO_IMAGE_DIGEST -- bump all three together.
 ARG GO_VERSION=1.26.11
 ARG GO_IMAGE=golang
-ARG GO_IMAGE_DIGEST=sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+ARG GO_IMAGE_DIGEST=sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d
 
 # The sandbox's own grain (cmd/grain-sandbox): `grain host-script` and the
 # sandbox CLI (pkg/sandboxcli) -- `grain ls`, `read`, `ci wait`, `pr open`
 # and the rest every run's prompt tells it to use. The granule guest
 # carries the same binary (Granulefile.guest-base), and sandbox setup
 # places the daemon's own build of it over either.
-FROM ${GO_IMAGE}:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS grain_sandbox_builder
+FROM ${GO_IMAGE}:${GO_VERSION}-trixie@${GO_IMAGE_DIGEST} AS grain_sandbox_builder
 ENV GOTOOLCHAIN=local
 COPY Dockerfile.k8s-sandbox .grain-ca.cr[t] /tmp/
 RUN if [ -f /tmp/.grain-ca.crt ]; then \

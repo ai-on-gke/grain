@@ -135,8 +135,8 @@ ARG GO_IMAGE=golang
 # and GOTOOLCHAIN=local below turns the mismatch into an error naming
 # both versions. Dockerfile.build pins the same value, and
 # TestEveryBaseImageIsPinnedByDigest keeps the two equal.
-ARG GO_IMAGE_DIGEST=sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
-ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+ARG GO_IMAGE_DIGEST=sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d
+ARG RUNTIME_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # The docker CLI is copied out of this image rather than apt-installed:
 # Debian's own `docker.io` package pulls in the whole daemon --
 # containerd, runc, iptables, a systemd unit -- to get one client binary
@@ -164,7 +164,7 @@ FROM ${DOCKER_CLI_IMAGE} AS docker-cli
 
 FROM ${COSIGN_IMAGE} AS cosign
 
-FROM ${GO_IMAGE}:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS build
+FROM ${GO_IMAGE}:${GO_VERSION}-trixie@${GO_IMAGE_DIGEST} AS build
 
 # See Dockerfile.build's own comment: a go.mod toolchain line newer than
 # the pinned image would otherwise quietly fetch a different Go at build
@@ -411,7 +411,7 @@ RUN set -eu; \
 	test -f /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg; \
 	mkdir -p /etc/postgresql-common/createcluster.d; \
 	echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.d/no-main-cluster.conf; \
-	echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+	echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
 		> /etc/apt/sources.list.d/pgdg.list; \
 	apt-get update -o Acquire::Retries=3 \
 	&& apt-get install -y --no-install-recommends -o Acquire::Retries=3 \

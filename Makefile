@@ -134,7 +134,7 @@ CONTAINER_ENGINE ?= docker
 # Substituted whole on a network that does not reach Docker Hub, e.g.
 # GO_IMAGE=mirror.gcr.io/library/golang.
 GO_IMAGE ?= golang
-BUILDER_IMAGE ?= grain-builder:bookworm
+BUILDER_IMAGE ?= grain-builder:trixie
 # Read out of go.mod rather than written down a second time here: the Go
 # the container carries and the one the module asks for cannot drift if
 # only one of them is ever edited. GOTOOLCHAIN=local in Dockerfile.build

@@ -38,9 +38,9 @@ ARG GO_IMAGE=golang
 # pinning the toolchain is this image's whole job. The same value as
 # Dockerfile's GO_IMAGE_DIGEST --
 # TestEveryBaseImageIsPinnedByDigest keeps the two equal.
-ARG GO_IMAGE_DIGEST=sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+ARG GO_IMAGE_DIGEST=sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d
 
-FROM ${GO_IMAGE}:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST}
+FROM ${GO_IMAGE}:${GO_VERSION}-trixie@${GO_IMAGE_DIGEST}
 
 # The pinned tag above is the whole point of building in here, and a
 # go.mod toolchain line newer than it would quietly undo it by fetching a

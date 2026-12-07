@@ -21,16 +21,16 @@
 # the same value as the Dockerfile's RUNTIME_IMAGE and
 # Dockerfile.k8s-sandbox's BASE_IMAGE -- bump all of them together
 # (TestEveryBaseImageIsPinnedByDigest checks they agree).
-ARG BASE_IMAGE=debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+ARG BASE_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ARG GO_VERSION=1.26.11
 ARG GO_IMAGE=golang
-ARG GO_IMAGE_DIGEST=sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+ARG GO_IMAGE_DIGEST=sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d
 ARG NODE_VERSION=24.22.2
 ARG KIND_VERSION=v0.33.0
 ARG ACT_VERSION=v0.2.98
 ARG ACTIONLINT_VERSION=1.7.12
 
-FROM ${GO_IMAGE}:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS grain_connect_builder
+FROM ${GO_IMAGE}:${GO_VERSION}-trixie@${GO_IMAGE_DIGEST} AS grain_connect_builder
 ENV GOTOOLCHAIN=local
 COPY cmd/grain-connect/main.go /tmp/grain-connect/main.go
 RUN CGO_ENABLED=0 go build -o /out/grain-connect /tmp/grain-connect/main.go \
@@ -58,7 +58,7 @@ RUN cd /src && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/grain .
 # `go install module@version` checks each module it fetches against the
 # checksum database (sum.golang.org), which is the guarantee the release
 # archives' sha256 pins used to give.
-FROM ${GO_IMAGE}:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS guest_tools_builder
+FROM ${GO_IMAGE}:${GO_VERSION}-trixie@${GO_IMAGE_DIGEST} AS guest_tools_builder
 ARG KIND_VERSION
 ARG ACT_VERSION
 ARG ACTIONLINT_VERSION
@@ -277,7 +277,7 @@ RUN install -m 0755 -d /etc/apt/keyrings /etc/docker /usr/local/libexec /etc/sys
     && printf '[Service]\nExecStartPre=/usr/local/libexec/docker-configure-mtu\n' > /etc/systemd/system/docker.service.d/10-mtu.conf
 RUN curl -4 -fsSL --max-time 60 --retry 3 https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
     && chmod a+r /etc/apt/keyrings/docker.asc \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian trixie stable" > /etc/apt/sources.list.d/docker.list \
     && apt-get update && apt-get install -y --no-install-recommends \
         docker-ce \
         docker-ce-cli \
@@ -297,7 +297,7 @@ RUN chmod 0755 /usr/local/bin/kind \
 RUN curl -4 -fsSL --max-time 60 --retry 3 https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" > /etc/apt/sources.list.d/google-cloud-sdk.list \
     && curl -4 -fsSL --max-time 60 --retry 3 https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg \
-    && echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com bookworm main" > /etc/apt/sources.list.d/hashicorp.list \
+    && echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com trixie main" > /etc/apt/sources.list.d/hashicorp.list \
     && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update \
     && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
         google-cloud-cli \
