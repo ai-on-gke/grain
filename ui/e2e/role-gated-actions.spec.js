@@ -42,6 +42,11 @@ const VIEWER = {
 // still in flight when the test navigates away or closes its page is
 // cancelled with the page, disposing the response ("Response has been
 // disposed"); nobody is waiting on that answer any more, so let it go.
+// A test that passes while such a request is still being fetched ends it
+// with "route.fetch: Test ended." instead, which Playwright then reports
+// against the next test on the worker; that is the same request nobody
+// waits on.
+const GONE = /disposed|closed|cancel|test ended/i;
 async function rewriteJSON(route, transform, fetchOptions) {
   if (route.request().method() !== "GET") return route.fallback();
   let response, body;
@@ -49,11 +54,11 @@ async function rewriteJSON(route, transform, fetchOptions) {
     response = await route.fetch(fetchOptions);
     body = await response.json();
   } catch (err) {
-    if (/disposed|closed|cancel/i.test(String(err))) return;
+    if (GONE.test(String(err))) return;
     throw err;
   }
   await route.fulfill({ response, json: transform(body) }).catch((err) => {
-    if (!/disposed|closed|cancel|handled/i.test(String(err))) throw err;
+    if (!GONE.test(String(err)) && !/handled/i.test(String(err))) throw err;
   });
 }
 
