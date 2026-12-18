@@ -560,6 +560,9 @@ class FakeProcessesApi {
       if (typeof body?.["enabled"] === "boolean") {
         found.enabled = body["enabled"];
       }
+      if (typeof body?.["autoApproveProposals"] === "boolean") {
+        found.autoApproveProposals = body["autoApproveProposals"];
+      }
       if (typeof body?.["qaFlowRef"] === "string") {
         found.qaFlowRef = body["qaFlowRef"] || undefined;
       }
@@ -3608,5 +3611,85 @@ describe("ProcessesPageComponent (D-9)", () => {
       dlg2.querySelector<HTMLInputElement>('[data-testid="sched-base-input"]')!
         .value,
     ).toBe("");
+  });
+
+  it("displays and toggles autoApproveProposals on a system repo-reflection schedule", async () => {
+    const reflId = "system:repo-reflection:acme/widgets";
+    api.schedules.push({
+      id: reflId,
+      title:
+        "Propose changes to acme/widgets that stop recurring agent friction",
+      description: "Repository reflection",
+      repo: "acme/widgets",
+      autoMerge: false,
+      autoApproveProposals: true,
+      templateId: reflId,
+      templateName: "Repository reflection: acme/widgets",
+      system: true,
+      source: "system",
+      type: "system",
+      enabled: true,
+      overlap: "skip",
+      recurrence: { kind: "everyNMinutes", everyNMinutes: 4320 },
+      reads: ["grain/config"],
+      capabilities: [
+        "https://grain.dev/capabilities/api#memory",
+        "https://grain.dev/capabilities/api#self-debug",
+        "https://grain.dev/capabilities/grain#source={}",
+      ],
+      revision: "rev-refl-1",
+    });
+
+    const harness = await RouterTestingHarness.create(
+      `/processes/schedules/${encodeURIComponent(reflId)}`,
+    );
+    await flush(harness);
+    const root = harness.routeNativeElement!;
+
+    expect(
+      root
+        .querySelector('[data-testid="sched-auto-approve-proposals-val"]')
+        ?.textContent?.trim(),
+    ).toBe("on");
+
+    // Open Edit schedule dialog
+    root
+      .querySelector<HTMLButtonElement>('[data-testid="sched-edit-btn"]')!
+      .click();
+    await flush(harness);
+
+    const dlg = root.querySelector('[data-testid="schedule-dialog"]')!;
+    const sw = dlg.querySelector<HTMLButtonElement>(
+      '[data-testid="sched-auto-approve-proposals"]',
+    )!;
+    expect(sw).not.toBeNull();
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+
+    // Toggle off and save
+    sw.click();
+    await flush(harness);
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+
+    api.calls = [];
+    dlg
+      .querySelector<HTMLButtonElement>('[data-testid="sched-save-btn"]')!
+      .click();
+    await flush(harness);
+
+    const patchCall = api.calls.find(
+      (c) =>
+        c.route === "PATCH /api/schedules/{id}" &&
+        (c.params as Record<string, unknown>)?.["id"] === reflId,
+    );
+    expect(patchCall).toBeDefined();
+    expect(
+      (patchCall!.body as { autoApproveProposals?: boolean })
+        .autoApproveProposals,
+    ).toBe(false);
+    expect(
+      root
+        .querySelector('[data-testid="sched-auto-approve-proposals-val"]')
+        ?.textContent?.trim(),
+    ).toBe("off");
   });
 });

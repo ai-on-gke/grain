@@ -1633,6 +1633,12 @@ const NO_RUNS: DerivedRuns = { lastRunAt: null, nextRunAt: null };
                         }
                         <dt>Auto-merge</dt>
                         <dd>{{ s.autoMerge ? "on" : "off" }}</dd>
+                        @if (!s.suiteId && s.type !== "workflow") {
+                          <dt>Auto-approve proposals</dt>
+                          <dd data-testid="sched-auto-approve-proposals-val">
+                            {{ s.autoApproveProposals ? "on" : "off" }}
+                          </dd>
+                        }
                         <!-- An event trigger's nextRunAt is a placeholder a year
                            out (model.Schedule); schedNextRunOf labels it. -->
                         @if (schedNextRunOf(s); as nr) {
@@ -2681,7 +2687,8 @@ const NO_RUNS: DerivedRuns = { lastRunAt: null, nextRunAt: null };
             data-testid="sched-system-banner"
           >
             Built-in Grain schedule — target and prompt are managed by Grain;
-            model, cadence and overlap policy can be customized.
+            model, cadence, overlap policy and auto-approve proposals can be
+            customized.
           </p>
         } @else {
           <div class="field">
@@ -3472,6 +3479,29 @@ const NO_RUNS: DerivedRuns = { lastRunAt: null, nextRunAt: null };
             </button>
           </div>
         </div>
+
+        @if (schedTargetKind() !== "suite" && !editingSchedule()?.suiteId) {
+          <div class="switch-row" style="margin-top: 14px">
+            <button
+              type="button"
+              role="switch"
+              class="g-switch"
+              aria-label="Auto-approve proposals"
+              data-testid="sched-auto-approve-proposals"
+              [attr.aria-checked]="sDraftAutoApproveProposals()"
+              (click)="
+                sDraftAutoApproveProposals.set(!sDraftAutoApproveProposals())
+              "
+            ></button>
+            <span
+              >Auto-approve proposals
+              <span class="muted"
+                >— queue follow-up tasks proposed by firings immediately without
+                auto-merge instead of holding them in Inbox</span
+              ></span
+            >
+          </div>
+        }
 
         @if (!editingSchedule()?.system && !editingSchedule()?.declaredIn) {
           <div class="field">
@@ -4770,6 +4800,7 @@ export class ProcessesPageComponent implements OnInit, OnDestroy {
   // its template, so only the model is the schedule's own there.
   protected readonly sDraftModel = signal("");
   protected readonly sDraftKeepRunning = signal(false);
+  protected readonly sDraftAutoApproveProposals = signal(false);
   protected readonly sDraftAdmission = signal("standard");
   protected readonly sDraftHosting = signal("unattended");
   protected readonly sDraftCaps = signal<string[]>([]);
@@ -6429,6 +6460,7 @@ export class ProcessesPageComponent implements OnInit, OnDestroy {
       this.sDraftTitle(),
       this.sDraftDesc(),
       this.sDraftKeepRunning(),
+      this.sDraftAutoApproveProposals(),
       this.sDraftAdmission(),
       this.sDraftHosting(),
       this.sDraftCaps(),
@@ -6693,6 +6725,7 @@ export class ProcessesPageComponent implements OnInit, OnDestroy {
       this.sDraftOverlap.set(existing.overlap || "skip");
       this.sDraftModel.set(existing.model || "");
       this.sDraftKeepRunning.set(!!existing.keepRunning);
+      this.sDraftAutoApproveProposals.set(!!existing.autoApproveProposals);
       this.sDraftAdmission.set(existing.admission || "standard");
       this.sDraftHosting.set(existing.hosting || "unattended");
       this.sDraftCaps.set([...(existing.capabilities ?? [])]);
@@ -6731,6 +6764,7 @@ export class ProcessesPageComponent implements OnInit, OnDestroy {
       this.sDraftOverlap.set("skip");
       this.sDraftModel.set("");
       this.sDraftKeepRunning.set(false);
+      this.sDraftAutoApproveProposals.set(false);
       this.sDraftAdmission.set("standard");
       this.sDraftHosting.set("unattended");
       this.sDraftCaps.set([]);
@@ -6960,6 +6994,9 @@ export class ProcessesPageComponent implements OnInit, OnDestroy {
     if (tk !== "suite" && this.sDraftModel()) {
       baseReq.model = this.sDraftModel();
     }
+    if (tk !== "suite" && this.sDraftAutoApproveProposals()) {
+      baseReq.autoApproveProposals = true;
+    }
     if (tk === "template") {
       baseReq.templateId = this.sDraftTemplateId();
     } else if (tk === "suite") {
@@ -7031,14 +7068,17 @@ export class ProcessesPageComponent implements OnInit, OnDestroy {
 
   private buildScheduleUpdatePayload(editing: Schedule): UpdateScheduleRequest {
     if (editing.system) {
-      // One of grain's own schedules: its model is the deployment's to
-      // choose, like its cadence (ui.UpdateScheduleRequest.Model).
+      // One of grain's own schedules: its model and auto-approve switch are
+      // the deployment's to choose, like its cadence (ui.UpdateScheduleRequest).
       return {
         recurrence: this.buildRecurrenceDraft(),
         timeZone: this.sDraftTz().trim() || undefined,
         overlap: this.sDraftOverlap(),
         ...(this.sDraftModel() !== (editing.model || "")
           ? { model: this.sDraftModel() }
+          : {}),
+        ...(this.sDraftAutoApproveProposals() !== !!editing.autoApproveProposals
+          ? { autoApproveProposals: this.sDraftAutoApproveProposals() }
           : {}),
         revision: editing.revision,
       };
@@ -7067,6 +7107,12 @@ export class ProcessesPageComponent implements OnInit, OnDestroy {
     // grant gate for a raise nobody made.
     if (tk !== "suite" && this.sDraftModel() !== (editing.model || "")) {
       patchReq.model = this.sDraftModel();
+    }
+    if (
+      tk !== "suite" &&
+      this.sDraftAutoApproveProposals() !== !!editing.autoApproveProposals
+    ) {
+      patchReq.autoApproveProposals = this.sDraftAutoApproveProposals();
     }
     if (tk === "template") {
       patchReq.templateId = this.sDraftTemplateId();
