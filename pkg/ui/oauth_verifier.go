@@ -378,7 +378,7 @@ func (v *oauthVerifier) Verify(r *http.Request) (VerifiedIdentity, bool, error) 
 		if kind == "" {
 			kind = principalKindForEmail(email)
 		}
-		if err := checkOAuthHostedDomain(ctx, email, kind, sess.HD); err != nil {
+		if err := checkOAuthHostedDomain(ctx, kind, sess.HD); err != nil {
 			return VerifiedIdentity{}, false, nil
 		}
 		return VerifiedIdentity{
@@ -390,7 +390,7 @@ func (v *oauthVerifier) Verify(r *http.Request) (VerifiedIdentity, bool, error) 
 	return VerifiedIdentity{}, false, nil
 }
 
-func checkOAuthHostedDomain(ctx context.Context, email string, kind model.PrincipalKind, hd string) error {
+func checkOAuthHostedDomain(ctx context.Context, kind model.PrincipalKind, hd string) error {
 	if kind == model.PrincipalService {
 		return nil
 	}
@@ -400,8 +400,7 @@ func checkOAuthHostedDomain(ctx context.Context, email string, kind model.Princi
 	}
 	hd = strings.ToLower(strings.TrimSpace(hd))
 	if hd == "" {
-		_, emailDomain, _ := strings.Cut(email, "@")
-		hd = strings.ToLower(strings.TrimSpace(emailDomain))
+		return fmt.Errorf("OAuth hosted domain (hd) claim is missing; allowed domains (%s)", strings.Join(domains, ","))
 	}
 	if !slices.Contains(domains, hd) {
 		return fmt.Errorf("OAuth hosted domain %q is not in allowed domains (%s)", hd, strings.Join(domains, ","))
@@ -505,7 +504,7 @@ func validateOAuthIDToken(ctx context.Context, tokenStr string) (*OAuthClaims, e
 	if kind == model.PrincipalHuman && claims.EmailVerified == nil {
 		return nil, fmt.Errorf("OAuth ID token for human principal %q is missing email_verified claim", email)
 	}
-	if err := checkOAuthHostedDomain(ctx, email, kind, claims.HD); err != nil {
+	if err := checkOAuthHostedDomain(ctx, kind, claims.HD); err != nil {
 		return nil, err
 	}
 

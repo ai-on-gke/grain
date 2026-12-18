@@ -589,3 +589,129 @@ func TestValidateAllowedPrincipalsAcceptsRolesAndRejectsUnknownRoles(t *testing.
 		t.Fatalf("expected unknown role 'superadmin' to be rejected")
 	}
 }
+
+func TestOAuthHostedDomainRejectsMissingHDClaim(t *testing.T) {
+	ui.ResetIAPConfig()
+	t.Cleanup(ui.ResetIAPConfig)
+
+	priv, jwksURL := setupOAuthJWKSServer(t)
+
+	var issuedHD string
+	oauthTokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		idTok := signOAuthIDToken(t, priv, testOAuthWebClientID, "alice@example.com", issuedHD, "", boolPtr(true), time.Now().Add(time.Hour))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "test-access-token",
+			"id_token":     idTok,
+			"token_type":   "Bearer",
+			"expires_in":   3600,
+		})
+	}))
+	defer oauthTokenSrv.Close()
+
+	srv, client := testServer(t)
+	client.Config.OAuthClientID = testOAuthWebClientID
+	client.Config.OAuthClientSecret = "web-secret"
+	client.Config.OAuthKeysURL = jwksURL
+	client.Config.OAuthAuthURL = "https://accounts.google.com/o/oauth2/v2/auth"
+	client.Config.OAuthTokenURL = oauthTokenSrv.URL
+	client.Config.OAuthHostedDomains = "example.com"
+	client.Config.AllowedPrincipals = []string{"domain:example.com=viewer"}
+	ui.SetAccessCodeForTest(srv, testAccessCode)
+
+	// 1. Human Google OIDC ID token with email_verified=true and empty hd (personal Google Account
+	// registered with an external @example.com email) must be rejected when OAuthHostedDomains is set.
+	for name, hd := range map[string]string{
+		"empty hd":      "",
+		"whitespace hd": "   ",
+	} {
+		tok := signOAuthIDToken(t, priv, testOAuthWebClientID, "alice@example.com", hd, "", boolPtr(true), time.Now().Add(5*time.Minute))
+		recUser := serveFrom(srv, "203.0.113.10:443", http.MethodGet, "/api/auth/user", "", map[string]string{
+			"Authorization": "Bearer " + tok,
+		})
+		if recUser.Code != http.StatusUnauthorized {
+			t.Fatalf("%s on /api/auth/user: got %d, want 401: %s", name, recUser.Code, recUser.Body)
+		}
+		recTasks := serveFrom(srv, "203.0.113.10:443", http.MethodGet, "/api/tasks", "", map[string]string{
+			"Authorization": "Bearer " + tok,
+		})
+		if recTasks.Code != http.StatusUnauthorized {
+			t.Fatalf("%s on /api/tasks: got %d, want 401: %s", name, recTasks.Code, recTasks.Body)
+		}
+	}
+
+	// 2. Same user with a verified Workspace hd matching OAuthHostedDomains succeeds.
+	validTok := signOAuthIDToken(t, priv, testOAuthWebClientID, "alice@example.com", "example.com", "", boolPtr(true), time.Now().Add(5*time.Minute))
+	recOK := serveFrom(srv, "203.0.113.10:443", http.MethodGet, "/api/auth/user", "", map[string]string{
+		"Authorization": "Bearer " + validTok,
+	})
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("valid hd on /api/auth/user: got %d, want 200: %s", recOK.Code, recOK.Body)
+	}
+
+	// 3. Browser OAuth callback with empty hd must be rejected when OAuthHostedDomains is set.
+	startOAuthCallback := func() (*httptest.ResponseRecorder, *http.Cookie) {
+		t.Helper()
+		recLogin := serveFrom(srv, "203.0.113.10:443", http.MethodGet, "/api/auth/oauth/login?next=/", "", nil)
+		if recLogin.Code != http.StatusFound {
+			t.Fatalf("GET /api/auth/oauth/login: got %d, want 302: %s", recLogin.Code, recLogin.Body)
+		}
+		loc, err := url.Parse(recLogin.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stateCookie *http.Cookie
+		for _, c := range recLogin.Result().Cookies() {
+			if c.Name == ui.OAuthStateCookieName {
+				stateCookie = c
+			}
+		}
+		if stateCookie == nil {
+			t.Fatalf("missing %s cookie", ui.OAuthStateCookieName)
+		}
+		cbURL := "/api/auth/oauth/callback?code=test-code&state=" + url.QueryEscape(loc.Query().Get("state"))
+		recCB := serveFrom(srv, "203.0.113.10:443", http.MethodGet, cbURL, "", map[string]string{
+			"Cookie": stateCookie.Name + "=" + stateCookie.Value,
+		})
+		var sessCookie *http.Cookie
+		for _, c := range recCB.Result().Cookies() {
+			if c.Name == ui.OAuthSessionCookieName && c.Value != "" {
+				sessCookie = c
+			}
+		}
+		return recCB, sessCookie
+	}
+
+	issuedHD = ""
+	recCB, sessCookie := startOAuthCallback()
+	if recCB.Code != http.StatusUnauthorized {
+		t.Fatalf("OAuth callback with empty hd: got %d, want 401: %s", recCB.Code, recCB.Body)
+	}
+	if sessCookie != nil {
+		t.Fatalf("OAuth callback with empty hd unexpectedly set session cookie")
+	}
+
+	// 4. A session cookie minted before OAuthHostedDomains was configured (with empty hd) must be
+	// rejected once OAuthHostedDomains is enabled.
+	client.Config.OAuthHostedDomains = ""
+	issuedHD = ""
+	recCBNoHD, staleSession := startOAuthCallback()
+	if recCBNoHD.Code != http.StatusFound && recCBNoHD.Code != http.StatusSeeOther {
+		t.Fatalf("OAuth callback without hosted domains: got %d, want 302/303: %s", recCBNoHD.Code, recCBNoHD.Body)
+	}
+	if staleSession == nil {
+		t.Fatalf("expected session cookie when OAuthHostedDomains is empty")
+	}
+
+	client.Config.OAuthHostedDomains = "example.com"
+	recStale := serveFrom(srv, "203.0.113.10:443", http.MethodGet, "/api/tasks", "", map[string]string{
+		"Cookie": staleSession.Name + "=" + staleSession.Value,
+	})
+	if recStale.Code != http.StatusUnauthorized {
+		t.Fatalf("session cookie with empty hd after enabling OAuthHostedDomains: got %d, want 401: %s", recStale.Code, recStale.Body)
+	}
+}
