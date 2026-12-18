@@ -589,3 +589,104 @@ func TestValidateAllowedPrincipalsAcceptsRolesAndRejectsUnknownRoles(t *testing.
 		t.Fatalf("expected unknown role 'superadmin' to be rejected")
 	}
 }
+
+func TestFlagRBACPostTaskRefusesCapabilityAndCrossRepoGrantEscalation(t *testing.T) {
+	ui.ResetIAPConfig()
+	t.Cleanup(ui.ResetIAPConfig)
+
+	priv, jwksURL := setupOAuthJWKSServer(t)
+
+	srv, client := testServer(t)
+	client.Config.OAuthClientID = testOAuthWebClientID
+	client.Config.OAuthKeysURL = jwksURL
+	client.Config.AllowedPrincipals = []string{
+		"user:admin@example.com=admin",
+		"user:dev@example.com=developer@org/repoA",
+		"user:maint@example.com=maintainer@org/repoA",
+		"user:unscoped-dev@example.com=developer",
+	}
+	ui.SetAccessCodeForTest(srv, testAccessCode)
+
+	bearer := func(email string) map[string]string {
+		tok := signOAuthIDToken(t, priv, testOAuthWebClientID, email, "example.com", "", boolPtr(true), time.Now().Add(time.Hour))
+		return map[string]string{
+			"Authorization": "Bearer " + tok,
+			"Content-Type":  "application/json",
+		}
+	}
+
+	escalations := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "capabilities api:settings:write",
+			body: `{"title":"cap escalation","repo":"org/repoA","capabilities":["api:settings:write"]}`,
+		},
+		{
+			name: "grants api#secrets:write",
+			body: `{"title":"secret grant escalation","repo":"org/repoA","grants":["https://grain.dev/capabilities/api#secrets:write"]}`,
+		},
+		{
+			name: "grants cross-repo repo#read",
+			body: `{"title":"cross-repo read grant","repo":"org/repoA","grants":[{"capability":"https://grain.dev/capabilities/repo#read","with":{"repo":"org/repoB"}}]}`,
+		},
+		{
+			name: "grants cross-repo repo#write",
+			body: `{"title":"cross-repo write grant","repo":"org/repoA","grants":[{"capability":"https://grain.dev/capabilities/repo#write","with":{"repo":"org/repoB","base":"main"}}]}`,
+		},
+		{
+			name: "combined secrets:write and cross-repo repo#read",
+			body: `{"title":"cross-repo grant escalation","repo":"org/repoA","grants":["https://grain.dev/capabilities/api#secrets:write",{"capability":"https://grain.dev/capabilities/repo#read","with":{"repo":"org/repoB"}}]}`,
+		},
+		{
+			name: "autoMerge escalation",
+			body: `{"title":"automerge escalation","repo":"org/repoA","autoMerge":true}`,
+		},
+	}
+
+	for _, actor := range []string{"dev@example.com", "maint@example.com", "unscoped-dev@example.com"} {
+		for _, tc := range escalations {
+			t.Run(actor+"/"+tc.name, func(t *testing.T) {
+				rec := serveFrom(srv, "203.0.113.10:443", http.MethodPost, "/api/tasks", tc.body, bearer(actor))
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("%s POST /api/tasks (%s): got %d, want 403: %s", actor, tc.name, rec.Code, rec.Body)
+				}
+			})
+		}
+
+		// Normal filing within authorized repo still succeeds.
+		rec := serveFrom(srv, "203.0.113.10:443", http.MethodPost, "/api/tasks", `{"title":"normal task","repo":"org/repoA"}`, bearer(actor))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("%s POST /api/tasks (normal): got %d, want 201: %s", actor, rec.Code, rec.Body)
+		}
+	}
+
+	// Maintainer also cannot escalate via POST /api/schedules.
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "schedule capabilities api:settings:write",
+			body: `{"name":"esc-cap","repo":"org/repoA","cron":"0 * * * *","prompt":"hi","capabilities":["api:settings:write"]}`,
+		},
+		{
+			name: "schedule grants cross-repo repo#read",
+			body: `{"name":"esc-read","repo":"org/repoA","cron":"0 * * * *","prompt":"hi","grants":[{"capability":"https://grain.dev/capabilities/repo#read","with":{"repo":"org/repoB"}}]}`,
+		},
+	} {
+		t.Run("maint@example.com/"+tc.name, func(t *testing.T) {
+			rec := serveFrom(srv, "203.0.113.10:443", http.MethodPost, "/api/schedules", tc.body, bearer("maint@example.com"))
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("maint@example.com POST /api/schedules (%s): got %d, want 403: %s", tc.name, rec.Code, rec.Body)
+			}
+		})
+	}
+
+	// Admin principal remains allowed to attach elevated capabilities.
+	rec := serveFrom(srv, "203.0.113.10:443", http.MethodPost, "/api/tasks", `{"title":"admin cap task","repo":"org/repoA","capabilities":["api:settings:write"]}`, bearer("admin@example.com"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("admin@example.com POST /api/tasks with capabilities: got %d, want 201: %s", rec.Code, rec.Body)
+	}
+}

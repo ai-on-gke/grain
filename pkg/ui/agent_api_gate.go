@@ -3231,6 +3231,24 @@ func (s *Server) authorizePrincipalRoleCall(r *http.Request, pattern string, sco
 	}
 	set := perms.GrantSet
 
+	role := &accessRole{
+		Who:    who,
+		Roles:  perms.Roles,
+		grants: perms.Grants,
+		set:    set,
+		Full:   perms.IsAdmin,
+	}
+	if len(role.Roles) == 0 {
+		role.Roles = []string{"restricted"}
+	}
+	allowedRepo := func(need APIScope, targetRepo string) bool {
+		targetRepo = strings.TrimSpace(targetRepo)
+		if targetRepo == "" {
+			return true
+		}
+		return role.allows(need, targetRepo)
+	}
+
 	if scope == "" || scope == scopeInternal {
 		switch pattern {
 		case "GET /api/local-script-approvals":
@@ -3241,9 +3259,13 @@ func (s *Server) authorizePrincipalRoleCall(r *http.Request, pattern string, sco
 			if set.Has("sandboxes:read") {
 				return nil
 			}
-		case "POST /api/notifications/{id}/ack", "POST /api/notifications/{id}/investigate":
+		case "POST /api/notifications/{id}/ack":
 			if set.Has("notifications:write") || set.Has("tasks:write") {
 				return nil
+			}
+		case "POST /api/notifications/{id}/investigate":
+			if set.Has("notifications:write") || set.Has("tasks:write") {
+				return s.roleStandingTargetEscalation(ctx, r, pattern, "tasks:write", "", role, allowedRepo, s.normalizeCapFn())
 			}
 		}
 		return fmt.Errorf("principal %q (role %s) is not authorized for %s: requires admin role", who, roleDesc, pattern)
@@ -3267,6 +3289,16 @@ func (s *Server) authorizePrincipalRoleCall(r *http.Request, pattern string, sco
 	if err != nil {
 		return err
 	}
+	if repo == "" && pattern == "POST /api/tasks" && len(body) > 0 {
+		var req struct {
+			TemplateID string `json:"templateId"`
+		}
+		if json.Unmarshal(body, &req) == nil && strings.TrimSpace(req.TemplateID) != "" {
+			if tmpl := s.gateTemplate(ctx, req.TemplateID); tmpl != nil && tmpl.Target != nil {
+				repo = tmpl.Target.String()
+			}
+		}
+	}
 
 	adminPatchAllowed := false
 	if adminPatch && !set.Allows(scope, repo) && set.Allows("tasks:admin", repo) {
@@ -3287,48 +3319,28 @@ func (s *Server) authorizePrincipalRoleCall(r *http.Request, pattern string, sco
 		return fmt.Errorf("principal %q (role %s) holds %s, but not on repository %s", who, roleDesc, missingScope, repo)
 	}
 
-	if pattern == "PATCH /api/tasks/{id}" && patchTouchesTaskGrants(body) {
-		if !set.Allows("capabilities:admin", repo) {
-			return fmt.Errorf("principal %q (role %s) does not hold scope capabilities:admin required to edit task capabilities on %s",
-				who, roleDesc, pattern)
+	mutating := r.Method != http.MethodGet && !strings.HasSuffix(string(scope), ":read")
+	if !mutating {
+		return nil
+	}
+	stored := s.storedFieldGrants(ctx, pattern, repo)
+	normalize := s.normalizeCapFn()
+	if _, isGrantBody := grantBodies[pattern]; isGrantBody {
+		if err := roleGrantEscalation(role, pattern, body, stored, normalize); err != nil {
+			return err
 		}
 	}
-
-	if len(body) > 0 && !set.Allows(scope, "") {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(body, &fields) == nil {
-			for key, raw := range fields {
-				switch gateKey(key) {
-				case "writes":
-					var targets []WriteTarget
-					if json.Unmarshal(raw, &targets) == nil {
-						for _, t := range targets {
-							if r := strings.TrimSpace(t.Repo); r != "" && !set.Allows(scope, r) {
-								return fmt.Errorf("principal %q (role %s) cannot grant push access to %s, which its %s scope does not cover", who, roleDesc, r, scope)
-							}
-						}
-					}
-				case "reads":
-					var repos []string
-					if json.Unmarshal(raw, &repos) == nil {
-						for _, r := range repos {
-							if r = strings.TrimSpace(r); r != "" && !set.Allows(scope, r) {
-								return fmt.Errorf("principal %q (role %s) cannot grant read access to %s, which its %s scope does not cover", who, roleDesc, r, scope)
-							}
-						}
-					}
-				case "repo":
-					var to string
-					if json.Unmarshal(raw, &to) == nil && strings.TrimSpace(to) != "" && !model.SameRepoText(to, repo) {
-						if !set.Allows(scope, strings.TrimSpace(to)) {
-							return fmt.Errorf("principal %q (role %s) does not hold %s on %s", who, roleDesc, scope, strings.TrimSpace(to))
-						}
-					}
-				}
-			}
-		}
+	if err := s.filingEscalation(ctx, role.grants, role.set, allowedRepo, pattern, scope, repo, body, filingEscalationOpts{
+		role:      role,
+		stored:    stored,
+		normalize: normalize,
+	}); err != nil {
+		return err
 	}
-	return nil
+	if err := roleGrantEscalation(role, pattern, body, stored, normalize); err != nil {
+		return err
+	}
+	return s.roleStandingTargetEscalation(ctx, r, pattern, scope, repo, role, allowedRepo, normalize)
 }
 
 func (s *Server) principalCallRepo(ctx context.Context, r *http.Request, pattern string, scope APIScope, set APIGrantSet, target string, body []byte) (string, error) {
