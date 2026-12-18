@@ -257,18 +257,18 @@ func (s *Server) agentAPIGate(pattern string, next http.HandlerFunc) http.Handle
 				return
 			}
 		}
-		taskID := strings.TrimSpace(r.Header.Get(ActingTaskHeader))
-		if taskID == "" {
-			if pattern != "POST /mcp" {
-				if perms, ok := principalPermissionsFromContext(r.Context()); ok && !perms.IsAdmin {
-					if err := s.authorizePrincipalRoleCall(r, pattern, scope, perms); err != nil {
-						p, _ := PrincipalFromContext(r.Context())
-						log.Printf("grain api: refused {%s, %s} %s: %v", p.Kind, p.ID, pattern, err)
-						writeError(w, agentRefusalStatus(err), err)
-						return
-					}
+		if pattern != "POST /mcp" {
+			if perms, ok := principalPermissionsFromContext(r.Context()); ok && !perms.IsAdmin {
+				if err := s.authorizePrincipalRoleCall(r, pattern, scope, perms); err != nil {
+					p, _ := PrincipalFromContext(r.Context())
+					log.Printf("grain api: refused {%s, %s} %s: %v", p.Kind, p.ID, pattern, err)
+					writeError(w, agentRefusalStatus(err), err)
+					return
 				}
 			}
+		}
+		taskID := strings.TrimSpace(r.Header.Get(ActingTaskHeader))
+		if taskID == "" {
 			next(w, r)
 			return
 		}
