@@ -589,3 +589,90 @@ func TestValidateAllowedPrincipalsAcceptsRolesAndRejectsUnknownRoles(t *testing.
 		t.Fatalf("expected unknown role 'superadmin' to be rejected")
 	}
 }
+
+func TestFlagRBACActingTaskHeaderCannotWidenViewer(t *testing.T) {
+	ui.ResetIAPConfig()
+	t.Cleanup(ui.ResetIAPConfig)
+
+	priv, jwksURL := setupOAuthJWKSServer(t)
+	srv, client := testServer(t)
+	client.Config.OAuthClientID = testOAuthWebClientID
+	client.Config.OAuthKeysURL = jwksURL
+	client.Config.RequireOAuth = true
+	client.Config.AllowedPrincipals = []string{
+		"user:admin@example.com=admin",
+		"user:viewer@example.com=viewer",
+		"user:dev@example.com=developer@org/repoA",
+	}
+	ui.SetAccessCodeForTest(srv, testAccessCode)
+
+	ctx := context.Background()
+	seedAPITask(t, client, "priv-tasks", "org/repoB", model.APIRef("tasks:write"))
+	seedAPITask(t, client, "priv-settings", "org/repoA", model.APIRef("settings:write"))
+
+	bearer := func(email string, extra map[string]string) map[string]string {
+		tok := signOAuthIDToken(t, priv, testOAuthWebClientID, email, "example.com", "", boolPtr(true), time.Now().Add(time.Hour))
+		hdr := map[string]string{
+			"Authorization": "Bearer " + tok,
+			"Content-Type":  "application/json",
+		}
+		for k, v := range extra {
+			hdr[k] = v
+		}
+		return hdr
+	}
+
+	// Sanity check: direct POST /api/tasks as viewer is refused.
+	if rec := serveFrom(srv, "203.0.113.10:443", http.MethodPost, "/api/tasks", `{"title":"direct viewer write","noRepo":true}`, bearer("viewer@example.com", nil)); rec.Code != http.StatusForbidden {
+		t.Fatalf("direct viewer POST /api/tasks: got %d, want 403: %s", rec.Code, rec.Body)
+	}
+
+	// Viewer with X-Grain-Acting-Task naming a task holding tasks:write must still be refused.
+	if rec := serveFrom(srv, "203.0.113.10:443", http.MethodPost, "/api/tasks", `{"title":"escalated viewer write","noRepo":true}`, bearer("viewer@example.com", map[string]string{
+		ui.ActingTaskHeader: "priv-tasks",
+	})); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer + acting task POST /api/tasks: got %d, want 403: %s", rec.Code, rec.Body)
+	}
+
+	// Viewer with X-Grain-Acting-Task naming a task holding settings:write must still be refused.
+	if rec := serveFrom(srv, "203.0.113.10:443", http.MethodPut, "/api/settings", `{}`, bearer("viewer@example.com", map[string]string{
+		ui.ActingTaskHeader: "priv-settings",
+	})); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer + acting task PUT /api/settings: got %d, want 403: %s", rec.Code, rec.Body)
+	}
+
+	// Viewer with X-Grain-Acting-Task over POST /api/mcp must also be refused.
+	if out, isErr := callControllerTool(t, srv, bearer("viewer@example.com", map[string]string{
+		ui.ActingTaskHeader: "priv-tasks",
+	}), ui.ToolGrainSubmitTask, map[string]any{
+		"title":   "mcp escalated write",
+		"no_repo": true,
+	}); !isErr || !strings.Contains(out, "tasks:write") {
+		t.Fatalf("viewer + acting task POST /api/mcp grain_submit_task: isErr=%v out=%s, want refusal naming tasks:write", isErr, out)
+	}
+
+	// Repo-scoped developer@org/repoA with X-Grain-Acting-Task naming a task holding
+	// unrestricted tasks:write cannot file into org/repoB.
+	if rec := serveFrom(srv, "203.0.113.10:443", http.MethodPost, "/api/tasks", `{"title":"cross-repo escalation","repo":"org/repoB"}`, bearer("dev@example.com", map[string]string{
+		ui.ActingTaskHeader: "priv-tasks",
+	})); rec.Code != http.StatusForbidden {
+		t.Fatalf("repo-scoped developer + acting task POST /api/tasks on org/repoB: got %d, want 403: %s", rec.Code, rec.Body)
+	}
+
+	// Repo-scoped developer@org/repoA with X-Grain-Acting-Task naming a task holding
+	// settings:write cannot edit settings.
+	if rec := serveFrom(srv, "203.0.113.10:443", http.MethodPut, "/api/settings", `{}`, bearer("dev@example.com", map[string]string{
+		ui.ActingTaskHeader: "priv-settings",
+	})); rec.Code != http.StatusForbidden {
+		t.Fatalf("repo-scoped developer + acting task PUT /api/settings: got %d, want 403: %s", rec.Code, rec.Body)
+	}
+
+	// Verify no escalated tasks were created in the store.
+	tasks, err := client.Store.ListTasks(ctx)
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 2 {
+		t.Fatalf("expected only the 2 seeded tasks in store, got %d", len(tasks))
+	}
+}

@@ -508,11 +508,17 @@ func (s *Server) admitVerifiedPrincipal(ctx context.Context, id VerifiedIdentity
 		return nil
 	}
 	if s.hasExplicitFlagRoleBindings() {
-		_, err := s.resolvePrincipalPermissions(ctx, id)
+		perms, err := s.resolvePrincipalPermissions(ctx, id)
 		if err != nil {
 			logRefusedPrincipal(id, err)
+			return err
 		}
-		return err
+		if slot, ok := ctx.Value(accessRoleSlotKey{}).(*accessRoleSlot); ok && slot != nil {
+			email := normalizeIdentityEmail(id.Email)
+			slot.role = accessRoleFromPrincipalPermissions(email, perms)
+			slot.role.matches = s.entryMatcher(id.Kind, email)
+		}
+		return nil
 	}
 	roles, err := s.allowedPrincipalRoles(ctx, id, true)
 	if err != nil {
@@ -525,6 +531,31 @@ func (s *Server) admitVerifiedPrincipal(ctx context.Context, id VerifiedIdentity
 		slot.role.matches = s.entryMatcher(id.Kind, email)
 	}
 	return nil
+}
+
+// accessRoleFromPrincipalPermissions bridges flag-based RBAC permissions
+// (-ui-allowed-principals / $GRAIN_ALLOWED_PRINCIPALS '=' bindings) into the
+// accessRole enforced by roleGate and MCP endpoints ahead of agentAPIGate, so
+// X-Grain-Acting-Task can never widen a restricted principal's role.
+func accessRoleFromPrincipalPermissions(who string, perms PrincipalPermissions) *accessRole {
+	roles := slices.Clone(perms.Roles)
+	sort.Strings(roles)
+	if perms.IsAdmin {
+		return &accessRole{
+			Who:   who,
+			Roles: roles,
+			deny:  map[APIScope]bool{},
+			Full:  true,
+		}
+	}
+	return &accessRole{
+		Who:    who,
+		Roles:  roles,
+		grants: slices.Clone(perms.Grants),
+		set:    perms.GrantSet,
+		deny:   map[APIScope]bool{},
+		Full:   false,
+	}
 }
 
 // entryMatcher is accessRole.matches for a verified session of kind as
