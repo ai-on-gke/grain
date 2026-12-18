@@ -2392,4 +2392,103 @@ describe("SettingsPageComponent (M13 D-12)", () => {
       "The repository holds schema 152 and this build knows 151. Upgrade grain before applying changes from this repository.",
     );
   });
+
+  it("displays per-user git connections, toggles requireUserGitCredential, and sends taskUser when saving", async () => {
+    const api = new FakeSettingsApi();
+    const baseGet = api.get;
+    api.get = (key, params, query) => {
+      if (key === "GET /api/deployment/git-connections") {
+        return Promise.resolve([
+          {
+            credential: "cred-alice",
+            host: "github.com",
+            kind: "github",
+            user: "alice@example.com",
+            authType: "pat",
+          },
+          {
+            credential: "cred-default",
+            host: "github.com",
+            kind: "github",
+            authType: "pat",
+          },
+        ]);
+      }
+      if (key === "GET /api/deployment") {
+        return Promise.resolve({
+          id: "default",
+          requireUserGitCredential: false,
+        });
+      }
+      return baseGet(key, params, query);
+    };
+    const basePut = api.put;
+    api.put = (key, params, body) => {
+      if (key === "PUT /api/deployment") {
+        api.calls.push({ method: "PUT", key, params, body });
+        return Promise.resolve({
+          id: "default",
+          requireUserGitCredential: Boolean(
+            (body as Record<string, unknown>)?.["requireUserGitCredential"],
+          ),
+        });
+      }
+      return basePut(key, params, body);
+    };
+
+    const { el, harness } = await mountSettings("/settings/git", api);
+    expect(
+      el
+        .querySelector('[data-testid="git-conn-user-cred-alice"]')
+        ?.textContent?.trim(),
+    ).toBe("alice@example.com");
+    expect(
+      el
+        .querySelector('[data-testid="git-conn-user-cred-default"]')
+        ?.textContent?.trim(),
+    ).toBe("Default");
+
+    const sw = el.querySelector<HTMLButtonElement>(
+      '[data-testid="require-user-git-credential-switch"]',
+    )!;
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    sw.click();
+    await harness.fixture.whenStable();
+    harness.fixture.detectChanges();
+
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(
+      api.calls.find((c) => c.key === "PUT /api/deployment")?.body,
+    ).toEqual({ requireUserGitCredential: true });
+
+    // While enforcement is enabled, adding a PAT without a user is disabled.
+    const secretInput = el.querySelector<HTMLInputElement>(
+      '[data-testid="input-git-conn-secret"]',
+    )!;
+    const userInput = el.querySelector<HTMLInputElement>(
+      '[data-testid="input-git-conn-user"]',
+    )!;
+    const saveBtn = el.querySelector<HTMLButtonElement>(
+      '[data-testid="save-git-conn-btn"]',
+    )!;
+    setInput(secretInput, "ghp_bob_token_123");
+    harness.fixture.detectChanges();
+    expect(saveBtn.disabled).toBe(true);
+
+    setInput(userInput, "bob@example.com");
+    harness.fixture.detectChanges();
+    expect(saveBtn.disabled).toBe(false);
+
+    saveBtn.click();
+    await harness.fixture.whenStable();
+    const post = api.calls.find(
+      (c) => c.key === "POST /api/deployment/git-connections",
+    );
+    expect(post?.body).toMatchObject({
+      host: "github.com",
+      type: "pat",
+      value: "ghp_bob_token_123",
+      taskUser: "bob@example.com",
+    });
+  });
 });
