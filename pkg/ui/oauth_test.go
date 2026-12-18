@@ -589,3 +589,79 @@ func TestValidateAllowedPrincipalsAcceptsRolesAndRejectsUnknownRoles(t *testing.
 		t.Fatalf("expected unknown role 'superadmin' to be rejected")
 	}
 }
+
+func TestOAuthAuthWhoamiAcceptedAuthAndServiceAccount(t *testing.T) {
+	ui.ResetIAPConfig()
+	t.Cleanup(ui.ResetIAPConfig)
+
+	priv, jwksURL := setupOAuthJWKSServer(t)
+
+	srv, client := testServer(t)
+	client.Config.OAuthClientID = testOAuthWebClientID
+	client.Config.OAuthCLIClientID = testOAuthCLIClientID
+	client.Config.OAuthKeysURL = jwksURL
+	client.Config.OAuthHostedDomains = "example.com"
+	client.Config.RequireOAuth = true
+	client.Config.AllowedPrincipals = []string{
+		"user:alice@example.com=admin",
+		"serviceAccount:ci-bot@my-proj.iam.gserviceaccount.com=developer@owner/repo-a",
+	}
+	ui.SetAccessCodeForTest(srv, testAccessCode)
+
+	// 1. Unauthenticated forwarded request under RequireOAuth advertises "oauth" (not empty).
+	recAnon := serveFrom(srv, "203.0.113.10:443", http.MethodGet, "/api/auth/whoami", "", nil)
+	if recAnon.Code != http.StatusOK {
+		t.Fatalf("anon GET /api/auth/whoami: got %d, want 200: %s", recAnon.Code, recAnon.Body.String())
+	}
+	var anonResp ui.AuthWhoamiResponse
+	if err := json.Unmarshal(recAnon.Body.Bytes(), &anonResp); err != nil {
+		t.Fatal(err)
+	}
+	if anonResp.Authenticated {
+		t.Fatalf("anon GET /api/auth/whoami: expected authenticated=false, got %+v", anonResp)
+	}
+	if !slices.Contains(anonResp.AcceptedAuth, "oauth") {
+		t.Fatalf("anon GET /api/auth/whoami: acceptedAuth=%v, want to contain \"oauth\"", anonResp.AcceptedAuth)
+	}
+	if slices.Contains(anonResp.AcceptedAuth, "access-code") {
+		t.Fatalf("anon forwarded GET /api/auth/whoami with RequireOAuth: acceptedAuth=%v should not include \"access-code\"", anonResp.AcceptedAuth)
+	}
+
+	// 2. Authenticated human OAuth Bearer token reports human:<email> and includes "oauth" in acceptedAuth.
+	humanTok := signOAuthIDToken(t, priv, testOAuthCLIClientID, "alice@example.com", "example.com", "", boolPtr(true), time.Now().Add(5*time.Minute))
+	recHuman := serveFrom(srv, "203.0.113.10:443", http.MethodGet, "/api/auth/whoami", "", map[string]string{
+		"Authorization": "Bearer " + humanTok,
+	})
+	if recHuman.Code != http.StatusOK {
+		t.Fatalf("human GET /api/auth/whoami: got %d, want 200: %s", recHuman.Code, recHuman.Body.String())
+	}
+	var humanResp ui.AuthWhoamiResponse
+	if err := json.Unmarshal(recHuman.Body.Bytes(), &humanResp); err != nil {
+		t.Fatal(err)
+	}
+	if !humanResp.Authenticated || humanResp.Principal != "human:alice@example.com" {
+		t.Fatalf("human GET /api/auth/whoami = %+v, want authenticated human:alice@example.com", humanResp)
+	}
+	if !slices.Contains(humanResp.AcceptedAuth, "oauth") {
+		t.Fatalf("human GET /api/auth/whoami: acceptedAuth=%v, want to contain \"oauth\"", humanResp.AcceptedAuth)
+	}
+
+	// 3. Authenticated allowlisted serviceAccount OAuth Bearer token reports authenticated=true and service:<email>.
+	saTok := signOAuthIDToken(t, priv, testOAuthCLIClientID, "ci-bot@my-proj.iam.gserviceaccount.com", "", "", boolPtr(true), time.Now().Add(5*time.Minute))
+	recSA := serveFrom(srv, "203.0.113.10:443", http.MethodGet, "/api/auth/whoami", "", map[string]string{
+		"Authorization": "Bearer " + saTok,
+	})
+	if recSA.Code != http.StatusOK {
+		t.Fatalf("SA GET /api/auth/whoami: got %d, want 200: %s", recSA.Code, recSA.Body.String())
+	}
+	var saResp ui.AuthWhoamiResponse
+	if err := json.Unmarshal(recSA.Body.Bytes(), &saResp); err != nil {
+		t.Fatal(err)
+	}
+	if !saResp.Authenticated || saResp.Principal != "service:ci-bot@my-proj.iam.gserviceaccount.com" {
+		t.Fatalf("SA GET /api/auth/whoami = %+v, want authenticated service:ci-bot@my-proj.iam.gserviceaccount.com", saResp)
+	}
+	if !slices.Contains(saResp.AcceptedAuth, "oauth") {
+		t.Fatalf("SA GET /api/auth/whoami: acceptedAuth=%v, want to contain \"oauth\"", saResp.AcceptedAuth)
+	}
+}
