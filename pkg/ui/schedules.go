@@ -2118,6 +2118,9 @@ func (c *Client) UpdateSchedule(ctx context.Context, id string, req UpdateSchedu
 		if req.QAFlowRef != nil {
 			s.QAFlowRef = strings.TrimSpace(*req.QAFlowRef)
 		}
+		if req.AutoApproveProposals != nil {
+			s.AutoApproveProposals = *req.AutoApproveProposals
+		}
 		if s.SuiteID != nil {
 			// A suite-backed schedule carries no content of its own to
 			// edit -- the suite does. Only which suite it runs can change
@@ -2140,11 +2143,13 @@ func (c *Client) UpdateSchedule(ctx context.Context, id string, req UpdateSchedu
 				content.Title, content.Body, content.AutoMerge, content.Reads, content.Writes,
 				content.CustomFields, content.NetworkAccess, content.NothingNeededAction, content.KeepRunning, content.TemplateID
 		} else {
-			// req.TemplateID != nil here means the empty-string case:
-			// detach, keeping whatever content is already on the row and
-			// still applying any of the individual field edits below in
-			// the same request.
-			if req.TemplateID != nil {
+			// wanted == "" with req.TemplateID != nil is an explicit
+			// detach: keep whatever content is already on the row and
+			// still apply any of the individual field edits below in the
+			// same request. A non-empty wanted here is a system schedule
+			// resending its own templateId (skipped by attaching above)
+			// and must leave s.TemplateID intact.
+			if req.TemplateID != nil && wanted == "" {
 				// Detaching keeps what the schedule's firings held, the
 				// template's admission, hosting and grants among it,
 				// as inline content of its own -- the rest of that content
@@ -2163,9 +2168,6 @@ func (c *Client) UpdateSchedule(ctx context.Context, id string, req UpdateSchedu
 			}
 			if req.AutoMerge != nil {
 				s.AutoMerge = *req.AutoMerge
-			}
-			if req.AutoApproveProposals != nil {
-				s.AutoApproveProposals = *req.AutoApproveProposals
 			}
 			// Only on a schedule with no template: one that fires a
 			// template stores what it adds to it (model.Schedule.Grants),

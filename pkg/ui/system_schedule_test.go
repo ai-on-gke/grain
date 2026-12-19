@@ -144,6 +144,86 @@ func TestASystemSchedulesCadenceOverlapAndSwitchAreTheDeploymentsOwn(t *testing.
 	if updated.Enabled {
 		t.Error("the schedule is still enabled; disabling it is the switch a deployment has")
 	}
+	if updated.TemplateID != sched.ID {
+		t.Errorf("templateId = %q, want %q preserved when resent unchanged", updated.TemplateID, sched.ID)
+	}
+}
+
+func TestUpdateScheduleAutoApproveProposalsPreservesTemplateID(t *testing.T) {
+	t.Parallel()
+	c, store, ctx := testClient(t)
+
+	// 1. System repo-reflection schedule: resending its own templateId while
+	// toggling autoApproveProposals must update the switch and keep templateId.
+	repo := model.RepoRef{Owner: "acme", Name: "repo-a"}
+	stateRepo := model.RepoRef{Owner: "acme", Name: "grain-state"}
+	reflID := model.RepoReflectionTemplateID(repo)
+	tmpl := model.SystemTemplate(reflID, stateRepo)
+	if tmpl == nil {
+		t.Fatalf("SystemTemplate(%q) returned nil", reflID)
+	}
+	if err := store.PutSchedule(ctx, model.Schedule{
+		ID:                   reflID,
+		Title:                tmpl.Title,
+		Body:                 tmpl.Body,
+		Target:               repo,
+		TemplateID:           &reflID,
+		Recurrence:           model.SystemScheduleRecurrence(reflID, 3*60),
+		Overlap:              model.OverlapSkip,
+		Enabled:              true,
+		AutoApproveProposals: true,
+		NextRunAt:            time.Now().UTC().Add(time.Hour),
+		CreatedAt:            time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("PutSchedule(%s): %v", reflID, err)
+	}
+	off := false
+	updated, err := c.UpdateSchedule(ctx, reflID, ui.UpdateScheduleRequest{
+		TemplateID:           strPtr(reflID),
+		AutoApproveProposals: &off,
+	})
+	if err != nil {
+		t.Fatalf("UpdateSchedule(%s): %v", reflID, err)
+	}
+	if updated.AutoApproveProposals {
+		t.Errorf("autoApproveProposals = true, want false")
+	}
+	if updated.TemplateID != reflID {
+		t.Errorf("templateId = %q, want %q preserved", updated.TemplateID, reflID)
+	}
+
+	// 2. Non-system template-backed schedule: sending templateId alongside
+	// autoApproveProposals must apply autoApproveProposals rather than drop it.
+	createdTmpl, err := c.CreateTemplate(ctx, ui.CreateTemplateRequest{
+		Name:        "Check repo",
+		Title:       "Check repo",
+		Description: "Run periodic check",
+	})
+	if err != nil {
+		t.Fatalf("CreateTemplate: %v", err)
+	}
+	createdSched, err := c.CreateSchedule(ctx, ui.CreateScheduleRequest{
+		Repo:       "acme/repo-a",
+		TemplateID: createdTmpl.ID,
+		Recurrence: ui.Recurrence{Kind: "daily", TimeOfDay: "09:00"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSchedule: %v", err)
+	}
+	on := true
+	updatedRegular, err := c.UpdateSchedule(ctx, createdSched.ID, ui.UpdateScheduleRequest{
+		TemplateID:           strPtr(createdTmpl.ID),
+		AutoApproveProposals: &on,
+	})
+	if err != nil {
+		t.Fatalf("UpdateSchedule(%s): %v", createdSched.ID, err)
+	}
+	if !updatedRegular.AutoApproveProposals {
+		t.Errorf("regular template-backed schedule autoApproveProposals = false, want true")
+	}
+	if updatedRegular.TemplateID != createdTmpl.ID {
+		t.Errorf("regular template-backed schedule templateId = %q, want %q", updatedRegular.TemplateID, createdTmpl.ID)
+	}
 }
 
 func TestASystemSchedulesContentIsNotTheDeploymentsToChange(t *testing.T) {
