@@ -16,3 +16,12 @@
 # on it times out at 120s.
 recurring-composed-walkthrough.spec.js:289  # waits on "Day of week" after Repeat=Weekly; gha run 43335438249 (task-4517 branch)
 recurring-composed-walkthrough.spec.js:818  # waits on "Time zone" after Repeat=Daily; gha run 43453847141 (task-5143 branch)
+# 2026-12-07, task 120: main run 47806577209 at 5000d81280ab failed
+# with `route.fetch: Test ended` in rewriteJSON's /api/config handler.
+# The request referred to /tasks/1, but Playwright attributed the error to
+# the following suite-layout test (:307): callbacks can outlive their test.
+# Quarantine the spec sharing this helper, rather than only its reported
+# victim. The unchanged spec passed all 16 tests in main run 46427878187;
+# `grain ci test-history role-gated-actions --limit 100` found no indexed
+# failures (its cached failed-job tails do not include this failure).
+role-gated-actions.spec.js  # late route callback during teardown; still runs in the quarantined job
