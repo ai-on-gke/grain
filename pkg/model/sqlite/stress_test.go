@@ -41,7 +41,11 @@ import (
 //  6. Deliberate transaction rollbacks to verify isolation and non-interference.
 //  7. High-frequency ChangeToken polling.
 func TestSQLiteHighConcurrencyStress(t *testing.T) {
-	t.Parallel()
+	// Keep this workload separate from the package's other parallel tests.
+	// It already has ten concurrent writers and four pollers; under -race,
+	// unrelated tests can starve a writer past all five busy_timeout waits.
+	// Store.write deliberately bounds those waits, so success also depends
+	// on giving this workload CPU time. Its own workers still run concurrently.
 
 	store, db := sqlitetest.Open(t)
 	ctx := context.Background()
