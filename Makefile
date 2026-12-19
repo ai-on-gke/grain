@@ -178,7 +178,11 @@ IMAGE ?= grain:dev
 # IMAGE_HUB is the tag `make image-hub` builds; IMAGE_REGISTRY its
 # pre-rename name, honoured for a release (as is `make image-registry`).
 IMAGE_HUB ?= $(or $(IMAGE_REGISTRY),grain-hub:dev)
-.PHONY: all build test test-long test-e2e test-e2e-suite test-e2e-ng test-e2e-ng-suite test-e2e-quarantined test-e2e-long playwright-browsers ui-screenshots vet vuln scan-images security fmt fmt-frontend clean builder container-build image image-hub image-registry frontend loadtest scalability soak merge-stress postgres-stress tunnel-stress long-term-test long-sim cli dist-cli dist-agentd $(CMDS) $(EXTRA_CMDS)
+KIND_CLUSTER ?= grain
+KIND_UI_PORT ?= 4242
+KIND_DEFAULT_REPO ?=
+KIND_USER_EMAIL ?=
+.PHONY: all build test test-long test-e2e test-e2e-suite test-e2e-ng test-e2e-ng-suite test-e2e-quarantined test-e2e-long playwright-browsers ui-screenshots vet vuln scan-images security fmt fmt-frontend clean builder container-build image image-hub image-registry run-in-kind frontend loadtest scalability soak merge-stress postgres-stress tunnel-stress long-term-test long-sim cli dist-cli dist-agentd $(CMDS) $(EXTRA_CMDS)
 
 all: vet test build
 
@@ -757,3 +761,13 @@ image-hub:
 
 # image-registry is image-hub under its pre-rename name, for a release.
 image-registry: image-hub
+
+# Build $(IMAGE) and deploy it into a dedicated kind cluster ($(KIND_CLUSTER)),
+# preserving the grain-data PVC across rebuilds.
+run-in-kind: image
+	KIND_CLUSTER="$(KIND_CLUSTER)" \
+	IMAGE="$(IMAGE)" \
+	KIND_UI_PORT="$(KIND_UI_PORT)" \
+	KIND_DEFAULT_REPO="$(KIND_DEFAULT_REPO)" \
+	KIND_USER_EMAIL="$(KIND_USER_EMAIL)" \
+		./scripts/run-in-kind.sh

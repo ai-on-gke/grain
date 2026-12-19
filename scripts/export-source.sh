@@ -114,12 +114,13 @@ else
   {
     echo "export-source.sh: $src is not a checkout git can enumerate: staging it by copy instead"
     echo "export-source.sh:   everything in that directory is exported except .git, bin/ and"
-    echo "export-source.sh:   ui/node_modules, including anything untracked sitting in it"
+    echo "export-source.sh:   UI node_modules/.angular, including anything untracked sitting in it"
   } >&2
   cp -a "$src/." "$dest/"
   # ${dest:?} rather than $dest: an empty one would make these /.git,
   # /bin and /ui/node_modules, and both callers run as root.
-  rm -rf "${dest:?}/.git" "${dest:?}/bin" "${dest:?}/ui/node_modules"
+  rm -rf "${dest:?}/.git" "${dest:?}/bin" \
+    "${dest:?}/ui/node_modules" "${dest:?}/ui-ng/node_modules" "${dest:?}/ui-ng/.angular" "${dest:?}/ui-hub/node_modules"
 fi
 
 # A shallow history beside the tree, so a self-debug run can `git log`,

@@ -73,7 +73,7 @@ if [ "${RELEASE+set}" != set ]; then
 fi
 
 SIGN_TOOL="${TMP_DIR}/grain-agentd-sign"
-(cd "${ROOT_DIR}" && CGO_ENABLED=0 go build -o "${SIGN_TOOL}" ./pkg/agentd/release/cmd/grain-agentd-sign)
+(cd "${ROOT_DIR}" && CGO_ENABLED=0 go build -buildvcs=false -o "${SIGN_TOOL}" ./pkg/agentd/release/cmd/grain-agentd-sign)
 
 LDFLAGS=""
 if [ -n "${RELEASE}" ]; then
