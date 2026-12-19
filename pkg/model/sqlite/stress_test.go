@@ -16,6 +16,7 @@ package sqlite_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -64,7 +65,46 @@ func TestSQLiteHighConcurrencyStress(t *testing.T) {
 	var errCount atomic.Int64
 	var rollbacks atomic.Int64
 	var changeTokenPolls atomic.Int64
+	var conflicts atomic.Int64
 	stopPollers := make(chan struct{})
+
+	// landed runs one store mutation and, when the store answers
+	// model.ErrConflict, runs it again -- which is what ErrConflict asks of
+	// its caller, and what this test did not do.
+	//
+	// ErrConflict is not a broken store: it is Store.write saying it lost
+	// SQLite's write lock for five busy_timeouts in a row (25s) and that
+	// nothing of the mutation landed. This test is where that happens. Ten
+	// workers writing back to back keep the lock held nearly all the time,
+	// and SQLite's busy handler hands it over by polling, not in turn: a
+	// waiter sleeps between tries, while the worker that has just committed
+	// begins its next write at once. Who gets in is chance, and how many
+	// chances 25s holds depends on how fast the machine is. On a CI runner
+	// sharing its cores with the rest of the suite under -race this test
+	// has taken 2-4 minutes, and every red run of it on record was one of
+	// those: one or two workers refused at PutTask -- the first write of an
+	// iteration, where a worker comes back from its reads and has to queue
+	// -- and nothing else wrong. (That reading is from the CI logs; the
+	// starvation was not reproduced on a workstation.)
+	//
+	// So a conflict is counted, logged at the end, and tried again rather
+	// than failed on. The bound keeps the test honest: a store that never
+	// lets a writer in -- a lock leaked by a transaction nobody closed --
+	// still fails here, after conflictRounds rounds, with the ErrConflict
+	// it kept giving. Every other error fails at once, as before. Running
+	// a mutation again is safe because each one is a single Store.write,
+	// whose transaction either committed whole or never began.
+	const conflictRounds = 8
+	landed := func(mutate func() error) error {
+		var err error
+		for round := 0; round < conflictRounds; round++ {
+			if err = mutate(); !errors.Is(err, model.ErrConflict) {
+				return err
+			}
+			conflicts.Add(1)
+		}
+		return err
+	}
 
 	// Background high-frequency ChangeToken poller goroutines
 	numPollers := 4
@@ -128,7 +168,7 @@ func TestSQLiteHighConcurrencyStress(t *testing.T) {
 						"priority": {"high"},
 					},
 				}
-				if err := store.PutTask(ctx, tk); err != nil {
+				if err := landed(func() error { return store.PutTask(ctx, tk) }); err != nil {
 					t.Errorf("worker %d: PutTask %s: %v", workerID, taskID, err)
 					errCount.Add(1)
 					return
@@ -137,30 +177,37 @@ func TestSQLiteHighConcurrencyStress(t *testing.T) {
 				// 2. StartRun
 				runID := fmt.Sprintf("run-%s", taskID)
 				started := time.Now().UTC()
-				if err := store.StartRun(ctx, model.Run{
-					ID:        runID,
-					TaskID:    taskID,
-					StartedAt: started,
-					Attempt:   1,
-				}, model.Limits{}); err != nil {
+				if err := landed(func() error {
+					return store.StartRun(ctx, model.Run{
+						ID:        runID,
+						TaskID:    taskID,
+						StartedAt: started,
+						Attempt:   1,
+					}, model.Limits{})
+				}); err != nil {
 					t.Errorf("worker %d: StartRun %s: %v", workerID, runID, err)
 					errCount.Add(1)
 					return
 				}
 
 				// 3. SetTaskActivity
-				if _, err := store.SetTaskActivity(ctx, taskID, fmt.Sprintf("worker %d processing step %d", workerID, i), time.Now().UTC()); err != nil {
+				if err := landed(func() error {
+					_, err := store.SetTaskActivity(ctx, taskID, fmt.Sprintf("worker %d processing step %d", workerID, i), time.Now().UTC())
+					return err
+				}); err != nil {
 					t.Errorf("worker %d: SetTaskActivity %s: %v", workerID, taskID, err)
 					errCount.Add(1)
 					return
 				}
 
 				// 4. Record Telemetry & Timings
-				if err := store.RecordRunTelemetry(ctx, runID, model.RunTelemetry{
-					Tools: []model.RunToolUse{
-						{RunID: runID, Tool: "read_file", Calls: 3},
-						{RunID: runID, Tool: "run_command", Calls: 1},
-					},
+				if err := landed(func() error {
+					return store.RecordRunTelemetry(ctx, runID, model.RunTelemetry{
+						Tools: []model.RunToolUse{
+							{RunID: runID, Tool: "read_file", Calls: 3},
+							{RunID: runID, Tool: "run_command", Calls: 1},
+						},
+					})
 				}); err != nil {
 					t.Errorf("worker %d: RecordRunTelemetry %s: %v", workerID, runID, err)
 					errCount.Add(1)
@@ -169,16 +216,18 @@ func TestSQLiteHighConcurrencyStress(t *testing.T) {
 
 				// 5. FinishRun
 				finished := started.Add(50 * time.Millisecond)
-				if err := store.FinishRun(ctx, runID, finished, "succeeded", ""); err != nil {
+				if err := landed(func() error { return store.FinishRun(ctx, runID, finished, "succeeded", "") }); err != nil {
 					t.Errorf("worker %d: FinishRun %s: %v", workerID, runID, err)
 					errCount.Add(1)
 					return
 				}
 
 				// 6. ObserveField
-				if err := store.ObserveField(ctx, taskID, time.Now().UTC(), func(o *model.Observation) {
-					now := time.Now().UTC()
-					o.CompletedAt = &now
+				if err := landed(func() error {
+					return store.ObserveField(ctx, taskID, time.Now().UTC(), func(o *model.Observation) {
+						now := time.Now().UTC()
+						o.CompletedAt = &now
+					})
 				}); err != nil {
 					t.Errorf("worker %d: ObserveField %s: %v", workerID, taskID, err)
 					errCount.Add(1)
@@ -199,7 +248,7 @@ func TestSQLiteHighConcurrencyStress(t *testing.T) {
 					Enabled:   true,
 					NextRunAt: time.Now().UTC().Add(-1 * time.Minute), // due now
 				}
-				if err := store.PutSchedule(ctx, sched); err != nil {
+				if err := landed(func() error { return store.PutSchedule(ctx, sched) }); err != nil {
 					t.Errorf("worker %d: PutSchedule %s: %v", workerID, schedID, err)
 					errCount.Add(1)
 					return
@@ -274,8 +323,8 @@ func TestSQLiteHighConcurrencyStress(t *testing.T) {
 		}
 	}
 
-	t.Logf("Completed %d tasks across %d workers, %d rollbacks, %d change token polls",
-		expectedTasks, workers, rollbacks.Load(), changeTokenPolls.Load())
+	t.Logf("Completed %d tasks across %d workers, %d rollbacks, %d change token polls, %d write conflicts retried",
+		expectedTasks, workers, rollbacks.Load(), changeTokenPolls.Load(), conflicts.Load())
 }
 
 // TestSQLiteSustainedMixedLoad runs a sustained time-bounded mixed concurrent workload against SQLite.
