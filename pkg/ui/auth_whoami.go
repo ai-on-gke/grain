@@ -37,13 +37,13 @@ import (
 // AuthWhoamiResponse is GET /api/auth/whoami.
 type AuthWhoamiResponse struct {
 	// AcceptedAuth is how this daemon lets a caller in: "access-code",
-	// "external-token", "iap", "proxy".
+	// "external-token", "iap", "oauth", "proxy".
 	AcceptedAuth     []string `json:"acceptedAuth"`
 	ExternalAgentAPI bool     `json:"externalAgentApi"`
 	Version          string   `json:"version,omitempty"`
 
 	Authenticated bool `json:"authenticated"`
-	// Principal is "human:<id>", "agent:external:<name>" or "operator".
+	// Principal is "human:<id>", "service:<id>", "agent:external:<name>" or "operator".
 	Principal  string `json:"principal,omitempty"`
 	Actor      string `json:"actor,omitempty"`
 	OnBehalfOf string `json:"onBehalfOf,omitempty"`
@@ -91,6 +91,9 @@ func (s *Server) handleAuthWhoami(w http.ResponseWriter, r *http.Request) {
 	if iap.Audience != "" || requiredVerifier(iap) == string(AuthMethodIAP) {
 		resp.AcceptedAuth = append(resp.AcceptedAuth, "iap")
 	}
+	if len(oauthAudiencesFor(r.Context())) > 0 {
+		resp.AcceptedAuth = append(resp.AcceptedAuth, "oauth")
+	}
 	if len(registeredVerifiersSnapshot()) > 0 {
 		resp.AcceptedAuth = append(resp.AcceptedAuth, "proxy")
 	}
@@ -104,8 +107,8 @@ func (s *Server) handleAuthWhoami(w http.ResponseWriter, r *http.Request) {
 		resp.Principal = string(model.PrincipalAgent) + ":" + view.Principal
 		resp.TokenID, resp.Owner, resp.ScopeSet = view.ID, view.Owner, view.ScopeSet
 		resp.ResolvedScopes, resp.Repos, resp.ExpiresAt = view.ResolvedScopes, view.Repos, view.ExpiresAt
-	} else if p, ok := PrincipalFromContext(r.Context()); ok && p.Kind == model.PrincipalHuman && p.ID != "" {
-		resp.Authenticated, resp.Principal = true, "human:"+p.ID
+	} else if p, ok := PrincipalFromContext(r.Context()); ok && (p.Kind == model.PrincipalHuman || p.Kind == model.PrincipalService) && p.ID != "" {
+		resp.Authenticated, resp.Principal = true, string(p.Kind)+":"+p.ID
 		if del := delegatedIdentityFromContext(r.Context()); del != nil {
 			resp.Actor = "service:" + del.AppEmail
 			resp.OnBehalfOf = "user:" + del.PersonEmail
