@@ -478,3 +478,20 @@ func (h *HostSandboxes) SetCPUSamplerForTest(read func(map[string]string) (map[s
 	defer h.cpu.mu.Unlock()
 	h.cpu.read, h.cpu.now, h.cpu.sleep = read, now, sleep
 }
+
+// JudgeFinishedPullRequest is what a run's finish path does with the pull
+// request it just opened or pushed to (finishWithPullRequest): the
+// triggers judge it at whatever head it reads, where the merge queue's
+// JudgePullRequestTriggers names the head it has already read.
+func JudgeFinishedPullRequest(ctx context.Context, store *model.Store, client github.Client,
+	task model.Task, ref model.PullRequestRef, now time.Time) error {
+	return judgePullRequestTriggers(ctx, store, client, task, ref, "", now)
+}
+
+// ReviewDebounce is reviewDebounce, for the tests of when a re-review
+// becomes runnable.
+const ReviewDebounce = reviewDebounce
+
+// MarkRunFinishing is markRunFinishing: what runOne holds from before its
+// run's row can close until afterAgentRun has returned.
+var MarkRunFinishing = markRunFinishing

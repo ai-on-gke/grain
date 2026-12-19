@@ -111,6 +111,12 @@ func judgePullRequestTriggers(ctx context.Context, store *model.Store, client gi
 	if len(rules) == 0 {
 		return nil
 	}
+	// One judgement of a task's pull request at a time, and the task read
+	// inside it: a run's finish path and the merge queue both come here
+	// for the same head (finishing.go), and the second must find what the
+	// first recorded -- LinkPathTriggersRead, below -- rather than file
+	// the head's reviews and post its hold a second time.
+	defer pathTriggerJudging.lock(store, task.ID)()
 	current, err := store.GetTask(ctx, task.ID)
 	if err != nil || current == nil {
 		return err

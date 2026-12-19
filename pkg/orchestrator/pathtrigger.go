@@ -392,7 +392,22 @@ func triggerFacts(rule model.RepoPathTrigger, what, group string, paths []string
 // has two runnable tasks: an open task under it that has never been
 // dispatched is superseded by the new one, and one that has been is
 // depended on by it. build is told which, and given the previous task.
+//
+// One filing under a tag at a time (coalescedFiling): two callers reading
+// the tag before either had written under it both found it empty, and
+// filed a task each.
 func fileCoalesced(ctx context.Context, store *model.Store, tag string, now time.Time,
+	build func(prev *model.Task, superseding bool) (model.Task, error)) (model.Task, error) {
+
+	defer coalescedFiling.lock(store, tag)()
+	return fileCoalescedLocked(ctx, store, tag, now, build)
+}
+
+// fileCoalescedLocked is fileCoalesced for a caller that already holds
+// tag's coalescedFiling lock, because what it read under the tag before
+// deciding to file has to be still true when it files
+// (filePullRequestReview).
+func fileCoalescedLocked(ctx context.Context, store *model.Store, tag string, now time.Time,
 	build func(prev *model.Task, superseding bool) (model.Task, error)) (model.Task, error) {
 
 	prev, err := store.OpenTaskWithTag(ctx, tag)

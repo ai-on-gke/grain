@@ -1114,6 +1114,10 @@ func SyncPullRequestsGuarding(ctx context.Context, store *model.Store, client gi
 	for _, r := range live {
 		running[r.TaskID] = true
 	}
+	// And a run whose row has just closed while its results are still
+	// being processed (finishing.go) is still on its branch: asked per
+	// entry below, at the moment the entry is built, since the row
+	// closes at any point after the read above.
 	// Who is parked on an operator's Stop rather than on anything an
 	// agent or grain is doing (model.Store.TurnsStopped), read once for
 	// the cycle the same way. See queueEntry.turnStopped.
@@ -1226,7 +1230,7 @@ func SyncPullRequestsGuarding(ctx context.Context, store *model.Store, client gi
 			rules:  mergeRules[ref.Repo],
 			runner: gate.CI,
 			task:   *task, obs: obs, ref: ref, requiredCheck: gate.requiredCheckFor(ref),
-			verdicts: verdicts, running: running[link.TaskID], turnStopped: stopped[link.TaskID],
+			verdicts: verdicts, running: running[link.TaskID] || runFinishing(store, link.TaskID), turnStopped: stopped[link.TaskID],
 			requireUpToDate:         upToDate[ref.Repo],
 			mergeOnGreen:            onGreen[ref.Repo],
 			gateIsGrainCI:           grainCIGate[ref.Repo],
