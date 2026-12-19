@@ -62,6 +62,7 @@ interface GitConnectionRow {
   host?: string;
   kind?: string;
   scope?: string;
+  user?: string;
   authType?: string;
   type?: string;
   author?: string;
@@ -535,6 +536,33 @@ interface StateRepoEntryDto {
             </button>
           </div>
 
+          <div
+            class="s-toggle-row"
+            data-testid="require-user-git-credential-toggle"
+          >
+            <div class="s-toggle-copy">
+              <span class="s-toggle-name">Require per-user GitHub token</span>
+              <span class="s-hint"
+                >Tasks only use the token assigned to the task author; tasks
+                from users without an assigned token are held.</span
+              >
+            </div>
+            <button
+              type="button"
+              class="g-switch"
+              role="switch"
+              data-testid="require-user-git-credential-switch"
+              [attr.aria-checked]="requireUserGitCredential()"
+              [disabled]="
+                savingRequireUserGit() ||
+                !access.can('PUT /api/deployment') ||
+                state.sectionLocked('git')
+              "
+              aria-label="Require per-user GitHub token"
+              (click)="toggleRequireUserGitCredential()"
+            ></button>
+          </div>
+
           @if (gitCheckMessage()) {
             <div
               class="s-banner"
@@ -568,6 +596,7 @@ interface StateRepoEntryDto {
                     <th>Host</th>
                     <th>Kind</th>
                     <th>Scope</th>
+                    <th>User</th>
                     <th>Type</th>
                     <th class="s-actions-cell">Actions</th>
                   </tr>
@@ -602,6 +631,19 @@ interface StateRepoEntryDto {
                           <span class="s-mono">{{ c.scope }}</span>
                         } @else {
                           All repos on host
+                        }
+                      </td>
+                      <td>
+                        @if (c.user) {
+                          <span
+                            class="s-mono"
+                            [attr.data-testid]="'git-conn-user-' + cred"
+                            >{{ c.user }}</span
+                          >
+                        } @else {
+                          <span [attr.data-testid]="'git-conn-user-' + cred"
+                            >Default</span
+                          >
                         }
                       </td>
                       <td>
@@ -739,6 +781,31 @@ interface StateRepoEntryDto {
                   [value]="newGitScope()"
                   (input)="newGitScope.set(inputVal($event))"
                 />
+              </div>
+              <div class="s-field">
+                <label class="s-label" for="gc-user">{{
+                  requireUserGitCredential()
+                    ? "User (task author, required)"
+                    : "User (task author, optional)"
+                }}</label>
+                <input
+                  id="gc-user"
+                  class="s-input s-mono"
+                  type="text"
+                  data-testid="input-git-conn-user"
+                  placeholder="alice@example.com or alice"
+                  [value]="newGitUser()"
+                  (input)="newGitUser.set(inputVal($event))"
+                />
+                <span class="s-hint" data-testid="git-conn-user-hint">
+                  @if (requireUserGitCredential()) {
+                    Required while per-user GitHub token enforcement is enabled:
+                    bind this credential to a specific task author.
+                  } @else {
+                    Bind this credential to tasks raised by a specific user.
+                    Leave empty for a deployment-wide default connection.
+                  }
+                </span>
               </div>
               <div class="s-field">
                 <label class="s-label" for="gc-proxy">Proxy (optional)</label>
@@ -1597,12 +1664,17 @@ export class SettingsCodeComponent implements OnInit, OnChanges {
   protected readonly newGitCred = signal("");
   protected readonly newGitHost = signal("github.com");
   protected readonly newGitScope = signal("");
+  protected readonly newGitUser = signal("");
   protected readonly newGitType = signal("pat");
   protected readonly newGitSecret = signal("");
   protected readonly newGitAppId = signal("");
   protected readonly newGitAppInstallId = signal("");
   protected readonly newGitKnownHosts = signal("");
   protected readonly newGitProxy = signal("");
+  protected readonly savingRequireUserGit = signal(false);
+  protected readonly requireUserGitCredential = computed(() =>
+    Boolean(this.state.deployment()["requireUserGitCredential"]),
+  );
   protected readonly testingGitCred = signal<string | null>(null);
   protected readonly gitTestResult = signal<{
     cred: string;
@@ -1832,6 +1904,9 @@ export class SettingsCodeComponent implements OnInit, OnChanges {
   }
 
   protected canSubmitGitConnection(): boolean {
+    if (this.requireUserGitCredential() && !this.newGitUser().trim()) {
+      return false;
+    }
     if (this.gitConnMode() === "existing") {
       return Boolean(this.newGitCred().trim());
     }
@@ -2217,10 +2292,48 @@ export class SettingsCodeComponent implements OnInit, OnChanges {
     }
   }
 
+  protected async toggleRequireUserGitCredential(): Promise<void> {
+    if (
+      this.savingRequireUserGit() ||
+      !this.access.can("PUT /api/deployment") ||
+      this.state.sectionLocked("git")
+    ) {
+      return;
+    }
+    const next = !this.requireUserGitCredential();
+    this.savingRequireUserGit.set(true);
+    try {
+      const updated = await this.api.put<Record<string, unknown>>(
+        "PUT /api/deployment",
+        undefined,
+        { requireUserGitCredential: next },
+      );
+      if (updated) {
+        this.state.deployment.set(updated);
+      } else {
+        this.state.deployment.set({
+          ...this.state.deployment(),
+          requireUserGitCredential: next,
+        });
+      }
+      this.settleGitRefusal();
+      this.snackbar.show(
+        next
+          ? "Enabled per-user GitHub token requirement"
+          : "Disabled per-user GitHub token requirement",
+      );
+    } catch (err) {
+      this.raiseGitRefusal(err);
+    } finally {
+      this.savingRequireUserGit.set(false);
+    }
+  }
+
   protected async saveGitConnection(): Promise<void> {
     if (!this.canSubmitGitConnection()) return;
     const host = this.newGitHost().trim() || "github.com";
     const scope = this.newGitScope().trim();
+    const taskUser = this.newGitUser().trim();
     let payload: Record<string, unknown>;
     if (this.gitConnMode() === "existing") {
       payload = {
@@ -2230,6 +2343,7 @@ export class SettingsCodeComponent implements OnInit, OnChanges {
         // kind, and an empty one reads as github.
         kind: this.newGitKind(),
         ...(scope ? { scope } : {}),
+        ...(taskUser ? { taskUser } : {}),
         ...(this.newGitProxy().trim()
           ? { proxy: this.newGitProxy().trim() }
           : {}),
@@ -2242,6 +2356,7 @@ export class SettingsCodeComponent implements OnInit, OnChanges {
         kind: this.newGitKind(),
         type,
         ...(scope ? { scope } : {}),
+        ...(taskUser ? { taskUser } : {}),
       };
       const proxy = this.newGitProxy().trim();
       if (proxy) payload["proxy"] = proxy;
@@ -2274,6 +2389,7 @@ export class SettingsCodeComponent implements OnInit, OnChanges {
       );
       this.newGitCred.set("");
       this.newGitScope.set("");
+      this.newGitUser.set("");
       this.newGitSecret.set("");
       this.newGitAppId.set("");
       this.newGitAppInstallId.set("");
