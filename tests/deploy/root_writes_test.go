@@ -36,12 +36,25 @@ func shellFunction(t *testing.T, name string) string {
 	return body(t, setupText(t), name+"() {") + "\n}\n"
 }
 
+// cleanGrainEnv returns os.Environ() with any ambient GRAIN_* variables
+// removed so host configuration (such as /etc/profile.d/grain.sh) cannot
+// leak into deploy script subprocesses, then appends extra.
+func cleanGrainEnv(extra ...string) []string {
+	var base []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GRAIN_") {
+			base = append(base, kv)
+		}
+	}
+	return append(base, extra...)
+}
+
 // runBash runs script under bash and returns what it printed, failing
 // the test if it did not exit cleanly.
 func runBash(t *testing.T, script string, env ...string) string {
 	t.Helper()
 	cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+script)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = cleanGrainEnv(env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("bash: %v\n%s", err, out)
@@ -262,7 +275,7 @@ func TestRootWritesIntoTheDataDirDoNotFollowSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", "-c", lib+`grain_dir 0700 "$TARGET"`)
-	cmd.Env = append(os.Environ(), "TARGET="+planted)
+	cmd.Env = cleanGrainEnv("TARGET=" + planted)
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Errorf("grain_dir accepted a symlink: %s", out)
 	}

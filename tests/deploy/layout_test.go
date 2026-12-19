@@ -69,7 +69,7 @@ func TestTheDefaultLayoutIsDataAndScratchUnderOneRoot(t *testing.T) {
 	// An explicit setting keeps exactly what it says.
 	cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+layoutDefaults(t)+
 		`printf '%s %s %s %s' "$GRAIN_DATA_DIR" "$GRAIN_SANDBOX_DIR" "$GRAIN_DATA_DIR_GIVEN" "$GRAIN_SANDBOX_DIR_GIVEN"`)
-	cmd.Env = append(os.Environ(), "GRAIN_DATA_DIR=/srv/grain", "GRAIN_SANDBOX_DIR=/mnt/fast")
+	cmd.Env = cleanGrainEnv("GRAIN_DATA_DIR=/srv/grain", "GRAIN_SANDBOX_DIR=/mnt/fast")
 	out, err := cmd.CombinedOutput()
 	if err != nil || string(out) != "/srv/grain /mnt/fast 1 1" {
 		t.Errorf("explicit GRAIN_DATA_DIR/GRAIN_SANDBOX_DIR came out as %q (%v)", out, err)
@@ -178,7 +178,8 @@ func TestUninstallKeepsDataAndPurgeRemovesTheEmptyRoot(t *testing.T) {
 
 	t.Run("keep data", func(t *testing.T) {
 		root, data, scratch := layout(t)
-		runBash(t, layoutScript(t, root)+"uninstall_layout 0\n", "GRAIN_DATA_DIR_GIVEN=", "GRAIN_SANDBOX_DIR_GIVEN=")
+		runBash(t, layoutScript(t, root)+"uninstall_layout 0\n",
+			"GRAIN_DATA_DIR=", "GRAIN_SANDBOX_DIR=", "GRAIN_DATA_DIR_GIVEN=", "GRAIN_SANDBOX_DIR_GIVEN=")
 		if !exists(filepath.Join(data, "secrets", "secrets.key")) {
 			t.Errorf("--uninstall removed %s", data)
 		}
@@ -188,7 +189,8 @@ func TestUninstallKeepsDataAndPurgeRemovesTheEmptyRoot(t *testing.T) {
 	})
 	t.Run("purge", func(t *testing.T) {
 		root, _, _ := layout(t)
-		out := runBash(t, layoutScript(t, root)+"uninstall_layout 1\n", "GRAIN_DATA_DIR_GIVEN=", "GRAIN_SANDBOX_DIR_GIVEN=")
+		out := runBash(t, layoutScript(t, root)+"uninstall_layout 1\n",
+			"GRAIN_DATA_DIR=", "GRAIN_SANDBOX_DIR=", "GRAIN_DATA_DIR_GIVEN=", "GRAIN_SANDBOX_DIR_GIVEN=")
 		if exists(root) {
 			t.Errorf("--purge left %s behind though nothing else was in it:\n%s", root, out)
 		}
@@ -199,7 +201,8 @@ func TestUninstallKeepsDataAndPurgeRemovesTheEmptyRoot(t *testing.T) {
 		if err := os.WriteFile(other, []byte("mine"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out := runBash(t, layoutScript(t, root)+"uninstall_layout 1\n", "GRAIN_DATA_DIR_GIVEN=", "GRAIN_SANDBOX_DIR_GIVEN=")
+		out := runBash(t, layoutScript(t, root)+"uninstall_layout 1\n",
+			"GRAIN_DATA_DIR=", "GRAIN_SANDBOX_DIR=", "GRAIN_DATA_DIR_GIVEN=", "GRAIN_SANDBOX_DIR_GIVEN=")
 		if exists(data) || exists(scratch) {
 			t.Errorf("--purge kept data/ or scratch/:\n%s", out)
 		}
@@ -306,7 +309,7 @@ func TestAFreshInstallRefusesAnOldFlatDataDirectory(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+layoutScript(t, root)+"refuse_flat_layout\necho laid-out\n")
-			cmd.Env = append(os.Environ(), "GRAIN_DATA_DIR=", "GRAIN_SANDBOX_DIR=", "CLI_ENV_FILE=/nonexistent")
+			cmd.Env = cleanGrainEnv("GRAIN_DATA_DIR=", "GRAIN_SANDBOX_DIR=", "CLI_ENV_FILE=/nonexistent")
 			out, err := cmd.CombinedOutput()
 			if err == nil || strings.Contains(string(out), "laid-out") {
 				t.Fatalf("a fresh install over %s/%s went ahead:\n%s", root, leftover, out)
@@ -328,4 +331,44 @@ func TestAFreshInstallRefusesAnOldFlatDataDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	runBash(t, layoutScript(t, root)+"refuse_flat_layout\n", "GRAIN_DATA_DIR=", "GRAIN_SANDBOX_DIR=")
+}
+
+// Regression test: an ambient GRAIN_DATA_DIR / GRAIN_SANDBOX_DIR in the test
+// process environment (such as from /etc/profile.d/grain.sh on a host running
+// Grain) must never reach uninstall_layout 1 when no explicit override was passed.
+func TestUninstallPurgeIgnoresAmbientGrainDataDir(t *testing.T) {
+	sentinelRoot := t.TempDir()
+	sentinelData := filepath.Join(sentinelRoot, "data")
+	sentinelScratch := filepath.Join(sentinelRoot, "scratch")
+	for _, dir := range []string{sentinelData, sentinelScratch} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "keep"), []byte("host-data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GRAIN_DATA_DIR", sentinelData)
+	t.Setenv("GRAIN_SANDBOX_DIR", sentinelScratch)
+
+	root := filepath.Join(t.TempDir(), "grain")
+	for _, sub := range []string{filepath.Join(root, "data", "secrets"), filepath.Join(root, "scratch", "tmp")} {
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "data", "secrets", "secrets.key"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out := runBash(t, layoutScript(t, root)+"uninstall_layout 1\n", "GRAIN_DATA_DIR_GIVEN=", "GRAIN_SANDBOX_DIR_GIVEN=")
+	if _, err := os.Lstat(root); err == nil {
+		t.Errorf("--purge left temp root %s behind:\n%s", root, out)
+	}
+	if _, err := os.Stat(filepath.Join(sentinelData, "keep")); err != nil {
+		t.Fatalf("ambient GRAIN_DATA_DIR leaked into purge and removed %s: %v", sentinelData, err)
+	}
+	if _, err := os.Stat(filepath.Join(sentinelScratch, "keep")); err != nil {
+		t.Fatalf("ambient GRAIN_SANDBOX_DIR leaked into purge and removed %s: %v", sentinelScratch, err)
+	}
 }
