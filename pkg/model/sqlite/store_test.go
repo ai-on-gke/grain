@@ -2813,9 +2813,9 @@ func TestSQLiteReportsABusyDatabase(t *testing.T) {
 // SQLITE_BUSY before the lock frees up and Store.write's retry loop
 // succeeds.
 //
-// The one test in this package left serial. It is the only one whose
-// pass depends on a wall clock: the blocker holds the lock for 350ms and
-// write gets five attempts at a 100ms busy_timeout each, with no backoff
+// Kept serial because its pass depends on a wall clock: the blocker holds
+// the lock for 350ms and write gets five attempts at a 100ms busy_timeout
+// each, with no backoff
 // between them, so the whole margin is the 150ms between those two
 // numbers. A test sharing its core with three others can lose that much
 // to the scheduler, and it would lose it as a flake rather than as a
