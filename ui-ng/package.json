@@ -14,7 +14,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@angular/build": "~19.2.0",
+    "@angular/build": "~22.3.2",
     "@angular/cli": "~19.2.0",
     "@angular/common": "~19.2.0",
     "@angular/compiler": "~19.2.0",
@@ -38,7 +38,7 @@
     "@playwright/test": "1.62.1",
     "angular-eslint": "~19.2.0",
     "eslint": "^9.20.0",
-    "jsdom": "^25.0.0",
+    "jsdom": "^31.3.0",
     "prettier": "^3.5.0",
     "puppeteer-core": "25.17.0",
     "typescript-eslint": "^8.24.0",
