@@ -14,8 +14,8 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@angular/build": "~19.2.0",
-    "@angular/cli": "~19.2.0",
+    "@angular/build": "~22.3.2",
+    "@angular/cli": "~22.3.2",
     "@angular/common": "~19.2.0",
     "@angular/compiler": "~19.2.0",
     "@angular/compiler-cli": "~19.2.0",
@@ -30,13 +30,13 @@
     "zone.js": "~0.15.0"
   },
   "devDependencies": {
-    "@analogjs/vite-plugin-angular": "^1.15.0",
+    "@analogjs/vite-plugin-angular": "^3.2.1",
     "@analogjs/vitest-angular": "^1.15.0",
     "@angular/platform-browser-dynamic": "~19.2.0",
     "@axe-core/playwright": "4.11.0",
     "@eslint/js": "^9.39.5",
     "@playwright/test": "1.62.1",
-    "angular-eslint": "~19.2.0",
+    "angular-eslint": "~22.9.0",
     "eslint": "^9.20.0",
     "jsdom": "^25.0.0",
     "prettier": "^3.5.0",
